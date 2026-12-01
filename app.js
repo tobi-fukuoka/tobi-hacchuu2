@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -144,10 +144,11 @@ async function boot() {
   for (const c of carts) { S.carts.set(c.supplier, new Map(c.items.map(i => [i.pid, { qty: i.qty, note: i.note }]))); if (c.comm) S.cartComm.set(c.supplier, c.comm); }
   S.orders = orders.sort((a, b) => b.id - a.id);
   S.dept = await kvGet('lastDept', DEPTS[0]);
+  await applyPatches();
   bindUI();
   renderDept();
   selectSupplier(await kvGet('lastSup:' + S.dept, null));
-  renderStaffSelect();
+  renderStaffSelect(); renderBoCount();
   $('#loading').style.display = 'none';
   setTimeout(() => checkBackupReminder().catch(() => { }), 800);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
@@ -184,7 +185,7 @@ function renderChips() {
   const list = deptSuppliers();
   $('#supchips').innerHTML = list.map(s => {
     const t = cartTotals(s.name); const n = (S.bySup.get(s.name) || []).length;
-    return `<button class="chip ${s.name === S.supplier ? 'on' : ''}" data-s="${esc(s.name)}">${esc(s.name)}${n ? '' : ' <small style="color:#8a919c">(手入力)</small>'}${t.lines ? `<span class="cnt">${t.lines}</span>` : ''}</button>`;
+    return `<button class="chip ${s.name === S.supplier ? 'on' : ''}" data-s="${esc(s.name)}">${esc(s.name)}${n ? '' : ' <small style="color:#8a919c">(手入力)</small>'}${t.lines ? `<span class="cnt">${t.lines}</span>` : ''}${dueChipHTML(s)}</button>`;
   }).join('') || '<span class="chk">この部門の仕入先がありません（設定で追加できます）</span>';
 }
 function selectSupplier(name) {
@@ -209,7 +210,8 @@ function renderSupInfo() {
   meta.push(`FAX <b>${esc(s.fax || '未登録')}</b>`);
   if (s.code) meta.push(`取引先コード <b>${esc(s.code)}</b>`);
   meta.push(`掛率 <b>${s.baseRate != null ? s.baseRate : (s.rateNote || '未設定')}</b>`);
-  el.innerHTML = `<div class="supmeta">${meta.map(m => `<span>${m}</span>`).join('')}</div><div class="fs" id="fs"></div>`;
+  el.innerHTML = `<div class="supmeta">${meta.map(m => `<span>${m}</span>`).join('')}</div><div class="supmeta" style="margin-top:4px">${dueInfoHTML(s)}</div><div class="fs" id="fs"></div>`;
+  $('#btn-due').onclick = () => openDueForm(s.name);
   renderFreeShip();
 }
 function renderFreeShip() {
@@ -468,6 +470,7 @@ async function confirmOrder() {
       S.orders.unshift(o);
       S.carts.set(sup, new Map()); S.cartComm.delete(sup); await del('carts', sup); renderCommBtn();
       closeModal(); filterOrderList(); renderFooter(); renderFreeShip(); renderChips();
+      await onOrderConfirmed(sup);
       openPrintView(o);
       toast(`発注を確定しました（${o.no}）`);
     };
@@ -613,9 +616,9 @@ function renderHistory() {
   const m = $('#h-month').value;
   const list = S.orders.filter(o => (!curS || o.supplier === curS) && (!curT || o.staff === curT) && (!m || o.date.startsWith(m)));
   $('#h-cnt').textContent = `${list.length}件`;
-  $('#hlist').innerHTML = list.length ? `<table class="t"><tr><th>発注番号</th><th>発注日</th><th>仕入先</th><th>担当</th><th class="num">品目</th><th class="num">上代計</th><th></th></tr>` +
-    list.map(o => `<tr data-id="${o.id}"><td>${esc(o.no)}</td><td>${esc(o.date)}</td><td>${esc(o.supplier)}</td><td>${esc(o.staff)}</td><td class="num">${o.items.length}</td><td class="num">¥${yen(o.totalJodai)}</td>
-      <td style="white-space:nowrap"><button class="small" data-a="view">発注書</button> <button class="small" data-a="re">再発注</button> <button class="small danger" data-a="del">削除</button></td></tr>`).join('') + '</table>'
+  $('#hlist').innerHTML = list.length ? `<table class="t"><tr><th>発注番号</th><th>発注日</th><th>仕入先</th><th>担当</th><th class="num">品目</th><th class="num">上代計</th><th>入荷</th><th></th></tr>` +
+    list.map(o => `<tr data-id="${o.id}"><td>${esc(o.no)}</td><td>${esc(o.date)}</td><td>${esc(o.supplier)}</td><td>${esc(o.staff)}</td><td class="num">${o.items.length}</td><td class="num">¥${yen(o.totalJodai)}</td><td>${recvBadge(o)}</td>
+      <td style="white-space:nowrap"><button class="small" data-a="recv">入荷チェック</button> <button class="small" data-a="view">発注書</button> <button class="small" data-a="re">再発注</button> <button class="small danger" data-a="del">削除</button></td></tr>`).join('') + '</table>'
     : '<div class="empty">発注履歴はまだありません</div>';
 }
 
@@ -874,6 +877,7 @@ function bindUI() {
     $$('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + S.page));
     if (S.page === 'order') { renderChips(); renderSupInfo(); filterOrderList(); renderFooter(); renderStaffSelect(); }
     if (S.page === 'history') renderHistory();
+    if (S.page === 'backorder') renderBackorder();
     if (S.page === 'master') { renderMasterSupSel(); filterMaster(); }
     if (S.page === 'settings') renderSettings();
   };
@@ -924,13 +928,14 @@ function bindUI() {
     const b = e.target.closest('button[data-a]'); if (!b) return;
     const o = S.orders.find(x => x.id === +b.closest('tr').dataset.id);
     if (b.dataset.a === 'view') openPrintView(o);
+    if (b.dataset.a === 'recv') openRecvCheck(o);
     if (b.dataset.a === 're') {
       let miss = 0; for (const l of o.items) { const p = S.byId.get(l.pid); if (!p) { miss++; continue; } const c = cartOf(p.supplier); const it = c.get(p.id) || { qty: 0, note: '' }; it.qty += l.qty; c.set(p.id, it); }
       saveCart(o.supplier); const s = S.supMap.get(o.supplier); if (s) { S.dept = s.dept; renderDept(); }
       $('#pages button[data-p="order"]').click(); selectSupplier(o.supplier);
       toast(`${o.no} の内容を発注中に追加しました${miss ? `（${miss}件はマスタに無いため追加できませんでした）` : ''}`, 3500);
     }
-    if (b.dataset.a === 'del') { if (await confirmBox(`${o.no} の履歴を削除しますか？`, '削除')) { await del('orders', o.id); S.orders = S.orders.filter(x => x !== o); renderHistory(); } }
+    if (b.dataset.a === 'del') { if (await confirmBox(`${o.no} の履歴を削除しますか？`, '削除')) { await del('orders', o.id); S.orders = S.orders.filter(x => x !== o); renderHistory(); renderBoCount(); } }
   };
   // マスタ
   $('#m-sup').onchange = filterMaster; $('#m-check').onchange = filterMaster; $('#m-handled').onchange = filterMaster;
@@ -940,6 +945,10 @@ function bindUI() {
   $('#mtable').onclick = e => { const tr = e.target.closest('tr[data-id]'); if (tr) openProductForm(S.byId.get(+tr.dataset.id)); };
   $('#m-add').onclick = () => openProductForm({ supplier: $('#m-sup').value || S.supplier });
   $('#m-export').onclick = exportCSV;
+  $('#m-bulk').onclick = openBulkEdit;
+  $('#btn-duelist').onclick = openDueList;
+  $('#bo-sup').onchange = renderBackorder;
+  $('#bolist').onclick = e => { const b = e.target.closest('button[data-a]'); if (b) onBoAction(b); };
   $('#m-import').onclick = () => $('#m-file').click();
   $('#m-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCSV(f); };
   // 設定
@@ -966,4 +975,4 @@ function bindUI() {
   $('#settings').addEventListener('change', e => { if (e.target.id === 's-restore-file') { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); } });
 }
 
-boot().catch(e => { console.error(e); $('#loading-msg').innerHTML = `<span class="err">起動できませんでした：${esc(e.message || e)}</span>`; });
+// 起動は features.js の最後で行います

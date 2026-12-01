@@ -1,0 +1,260 @@
+/* 東美発注 追加機能：発注期限・入荷チェック・注残・まとめて変更・設定の自動修正 */
+'use strict';
+
+/* ================= 設定の自動修正（1回だけ） ================= */
+async function applyPatches() {
+  const doneList = await kvGet('patches', []);
+  const msgs = [];
+  if (!doneList.includes('p20261201')) {
+    const fix = async (name, f) => { const s = S.supMap.get(name); if (s && f(s)) { await put('suppliers', s); return true; } return false; };
+    if (await fix('アムス', s => {
+      let ch = false;
+      if (s.freeLine === 25000) { s.freeLine = 12500; ch = true; }
+      if (s.weeklyDow == null || s.weeklyDow === '') { s.weeklyDow = 5; s.weeklyTime = '11:00'; ch = true; }
+      if (s.shippingNote && !s.shippingNote.startsWith('サービスデイのみ発注')) { s.shippingNote = 'サービスデイのみ発注（金曜出荷・下代12,500円以上で送料無料）。' + s.shippingNote; ch = true; }
+      return ch;
+    })) msgs.push('アムスの送料無料ラインを12,500円・発注期限を毎週金曜11:00に');
+    if (await fix('名村', s => s.cutoff === '12:00' ? (s.cutoff = '11:00', true) : false)) msgs.push('名村の締切を11:00に');
+    if (await fix('クサカベ', s => s.cutoff === '13:00' ? (s.cutoff = '12:00', true) : false)) msgs.push('クサカベの締切を12:00に');
+    const aag = (S.bySup.get('ターレンス') || []).filter(p => /^AAG70/i.test(p.code || ''));
+    if (aag.length && S.supMap.has('アムス')) {
+      await moveProducts(aag, { supplier: 'アムス' });
+      msgs.push(`アムステルダム アクリリックガッシュ70ml（${aag.length}件）をアムスに`);
+    }
+    doneList.push('p20261201'); await kvSet('patches', doneList);
+  }
+  if (msgs.length) setTimeout(() => toast('設定を更新しました：' + msgs.join('、'), 6000), 1500);
+}
+
+/* ================= まとめて変更 ================= */
+async function moveProducts(list, ch) {
+  const t = tx(['products', 'carts'], 'readwrite'); const st = t.objectStore('products');
+  const moved = [];
+  for (const p of list) {
+    const np = { ...p };
+    if (ch.supplier && ch.supplier !== p.supplier) { np.supplier = ch.supplier; np.dept = S.supMap.get(ch.supplier)?.dept || np.dept; }
+    if ('rate' in ch) np.rate = ch.rate;
+    if ('handled' in ch) np.handled = ch.handled;
+    np.updatedAt = Date.now();
+    st.put(stripP(np)); moved.push([p, np]);
+  }
+  await done(t);
+  for (const [p, np] of moved) {
+    // 発注中の数量も移す
+    if (np.supplier !== p.supplier) {
+      const from = cartOf(p.supplier); const it = from.get(p.id);
+      if (it) { from.delete(p.id); cartOf(np.supplier).set(np.id, it); saveCart(p.supplier); saveCart(np.supplier); }
+    }
+    unindexProduct(p); S.products.push(np); indexProduct(np);
+  }
+  return moved.length;
+}
+function openBulkEdit() {
+  const list = S.mFiltered;
+  if (!list.length) { toast('対象の商品がありません'); return; }
+  modal(`<h3>まとめて変更（${list.length.toLocaleString()}件）</h3>
+    <div style="font-size:14px;color:#5c6470">今「商品マスタ」に表示されている商品すべてが対象です（仕入先・検索・絞り込みの結果）。</div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="field"><label>仕入先</label><select id="be-sup"><option value="">変更しない</option>${S.suppliers.map(s => `<option>${esc(s.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>掛率</label><select id="be-rmode"><option value="">変更しない</option><option value="set">この値にする→</option><option value="clear">空欄に戻す（仕入先の掛率を使う）</option></select></div>
+      <div class="field"><label>掛率の値</label><input id="be-rate" inputmode="decimal" placeholder="例 0.65"></div>
+      <div class="field"><label>取扱中</label><select id="be-h"><option value="">変更しない</option><option value="1">印を付ける</option><option value="0">印を外す</option></select></div>
+    </div>
+    <div class="err" id="be-err"></div>
+    <div class="acts"><button data-x="0">キャンセル</button><button class="primary" data-x="1">変更する</button></div>`, el => {
+    $('[data-x="0"]', el).onclick = closeModal;
+    $('[data-x="1"]', el).onclick = async () => {
+      const ch = {}; const sup = $('#be-sup', el).value; if (sup) ch.supplier = sup;
+      const rm = $('#be-rmode', el).value;
+      if (rm === 'set') { const r = toNum($('#be-rate', el).value); if (!(r > 0 && r < 1.5)) { $('#be-err', el).textContent = '掛率の値を入れてください（例 0.65）'; return; } ch.rate = r; }
+      if (rm === 'clear') ch.rate = null;
+      const h = $('#be-h', el).value; if (h) ch.handled = h === '1';
+      if (!Object.keys(ch).length) { $('#be-err', el).textContent = '変更する項目を選んでください'; return; }
+      const desc = [ch.supplier && `仕入先→${ch.supplier}`, 'rate' in ch && (ch.rate == null ? '掛率→空欄' : `掛率→${ch.rate}`), 'handled' in ch && (ch.handled ? '取扱中を付ける' : '取扱中を外す')].filter(Boolean).join('、');
+      if (!(await confirmBox(`${list.length.toLocaleString()}件の商品を変更します：\n${desc}\n\nよろしいですか？`, '変更する'))) return;
+      const n = await moveProducts([...list], ch);
+      toast(`${n.toLocaleString()}件を変更しました`); renderMasterSupSel(); filterMaster();
+    };
+  });
+}
+
+/* ================= 発注期限 ================= */
+const DOW = ['日', '月', '火', '水', '木', '金', '土'];
+function fmtDue(d) { return `${d.getMonth() + 1}/${d.getDate()}(${DOW[d.getDay()]})${d.getHours() === 23 && d.getMinutes() === 59 ? '' : ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')}`; }
+function nextDue(s) {
+  const now = new Date();
+  if (s.dueDate) {
+    const d = new Date(`${s.dueDate}T${s.dueTime || '23:59'}:00`);
+    return { d, manual: true, memo: s.dueMemo || '' };
+  }
+  if (s.weeklyDow !== null && s.weeklyDow !== undefined && s.weeklyDow !== '') {
+    const [hh, mm] = (s.weeklyTime || '23:59').split(':').map(Number);
+    const last = s.lastOrderAt ? new Date(s.lastOrderAt) : null;
+    for (let i = 0; i < 15; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, hh, mm);
+      if (d.getDay() !== +s.weeklyDow || d < now) continue;
+      const prev = new Date(d.getTime() - 7 * 86400000);
+      if (last && last > prev) continue; // その回の分はもう発注済み
+      return { d, manual: false, memo: s.dueMemo || '' };
+    }
+  }
+  return null;
+}
+function dueClass(d) {
+  const now = new Date(); const ms = d - now;
+  if (ms < 0) return 'over';
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return 'today';
+  if (ms < 2.5 * 86400000) return 'soon';
+  return 'later';
+}
+function dueChipHTML(s) {
+  const nd = nextDue(s); if (!nd) return '';
+  const c = dueClass(nd.d);
+  return `<small class="due due-${c}">${c === 'over' ? '期限切れ ' : '〆'}${fmtDue(nd.d)}</small>`;
+}
+function dueInfoHTML(s) {
+  const nd = nextDue(s);
+  const wk = (s.weeklyDow !== null && s.weeklyDow !== undefined && s.weeklyDow !== '') ? `毎週${DOW[s.weeklyDow]}曜 ${s.weeklyTime || ''}` : '';
+  return `<span>発注期限 <b class="${nd ? 'due-t-' + dueClass(nd.d) : ''}">${nd ? fmtDue(nd.d) : '未設定'}</b>${nd && nd.memo ? `（${esc(nd.memo)}）` : ''}${wk && (!nd || nd.manual) ? `<small style="color:#8a919c">　${wk}</small>` : ''} <button class="small" id="btn-due">期限を設定</button></span>`;
+}
+function openDueForm(name) {
+  const s = S.supMap.get(name); if (!s) return;
+  const wk = s.weeklyDow !== null && s.weeklyDow !== undefined && s.weeklyDow !== '' ? String(s.weeklyDow) : '';
+  modal(`<h3>発注期限　${esc(s.name)}</h3>
+    <div style="font-size:14px;color:#5c6470">付箋の代わりです。「この日までに発注する」を入れておくと、仕入先のボタンに表示されます。発注を確定すると消えます。</div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="field"><label>期限日</label><input type="date" id="du-date" value="${esc(s.dueDate || '')}"></div>
+      <div class="field"><label>時刻（空欄＝その日中）</label><input type="time" id="du-time" value="${esc(s.dueTime || '')}"></div>
+      <div class="field" style="grid-column:1/-1"><label>メモ（例：山田様 客注 12/10に間に合わせる）</label><input id="du-memo" value="${esc(s.dueMemo || '')}"></div>
+    </div>
+    <h3 style="margin-top:16px;font-size:15px">毎週の決まった期限</h3>
+    <div style="font-size:13px;color:#5c6470">期限日が入っていないときは、毎週の期限を表示します（その週に発注を確定すると、次の週の期限に変わります）。</div>
+    <div class="grid2" style="margin-top:8px">
+      <div class="field"><label>曜日</label><select id="du-dow"><option value="">なし</option>${DOW.map((d, i) => `<option value="${i}" ${wk === String(i) ? 'selected' : ''}>${d}曜日</option>`).join('')}</select></div>
+      <div class="field"><label>時刻</label><input type="time" id="du-wtime" value="${esc(s.weeklyTime || '')}"></div>
+    </div>
+    <div class="acts"><button class="danger" id="du-clear">期限日を消す</button><span class="spacer"></span><button id="du-cancel">キャンセル</button><button class="primary" id="du-save">保存</button></div>`, el => {
+    $('#du-cancel', el).onclick = closeModal;
+    $('#du-clear', el).onclick = async () => { s.dueDate = ''; s.dueTime = ''; s.dueMemo = ''; await put('suppliers', s); closeModal(); afterDueChange(); toast('期限日を消しました'); };
+    $('#du-save', el).onclick = async () => {
+      s.dueDate = $('#du-date', el).value; s.dueTime = $('#du-time', el).value; s.dueMemo = $('#du-memo', el).value.trim();
+      const w = $('#du-dow', el).value; s.weeklyDow = w === '' ? null : +w; s.weeklyTime = $('#du-wtime', el).value;
+      await put('suppliers', s); closeModal(); afterDueChange(); toast('発注期限を保存しました');
+    };
+  });
+}
+function afterDueChange() { if (S.page === 'order') { renderChips(); renderSupInfo(); } }
+function openDueList() {
+  const rows = S.suppliers.filter(s => s.active !== false).map(s => ({ s, nd: nextDue(s), t: cartTotals(s.name) }))
+    .filter(x => x.nd || x.t.lines).sort((a, b) => (a.nd ? a.nd.d : Infinity) - (b.nd ? b.nd.d : Infinity));
+  modal(`<h3>発注予定</h3>
+    ${rows.length ? `<table class="t"><tr><th>期限</th><th>仕入先</th><th>メモ</th><th class="num">発注中</th></tr>
+      ${rows.map(x => `<tr data-s="${esc(x.s.name)}" style="cursor:pointer"><td>${x.nd ? `<span class="due due-${dueClass(x.nd.d)}">${dueClass(x.nd.d) === 'over' ? '期限切れ ' : ''}${fmtDue(x.nd.d)}</span>` : '<span class="chk">期限なし</span>'}</td>
+      <td>${esc(x.s.name)}<br><small class="chk">${x.s.dept === DEPTS[0] ? '画材' : '額縁等'}</small></td><td>${esc(x.nd?.memo || '')}</td><td class="num">${x.t.lines ? x.t.lines + '品目' : ''}</td></tr>`).join('')}</table>`
+      : '<div class="empty">期限が設定された仕入先・発注中の商品はありません。<br>仕入先を選んで「期限を設定」から入れられます。</div>'}
+    <div class="acts"><button class="primary" data-x="0">閉じる</button></div>`, el => {
+    $('[data-x="0"]', el).onclick = closeModal;
+    $$('tr[data-s]', el).forEach(tr => tr.onclick = () => { closeModal(); const s = S.supMap.get(tr.dataset.s); if (s && s.dept !== S.dept) { S.dept = s.dept; kvSet('lastDept', S.dept); renderDept(); } $('#q').value = ''; selectSupplier(tr.dataset.s); });
+  });
+}
+async function onOrderConfirmed(sup) {
+  const s = S.supMap.get(sup); if (!s) return;
+  s.lastOrderAt = new Date().toISOString();
+  if (s.dueDate) { s.dueDate = ''; s.dueTime = ''; s.dueMemo = ''; }
+  await put('suppliers', s); renderChips(); renderSupInfo();
+}
+
+/* ================= 入荷チェック・注残 ================= */
+const BO_POLICY = { '〇': '注残が残る', '○': '注残が残る', '△': '言ったら注残が残る', '×': '注残は残らない（再発注が必要）', '営': '営業に言ったら注残が残る' };
+function policyText(sup) { const b = (S.supMap.get(sup)?.backorder || '').trim(); return b ? `${b}：${BO_POLICY[b] || b}` : '注残の扱い：未登録'; }
+function orderRecvState(o) {
+  const n = o.items.length; let chk = 0, bo = 0, ng = 0;
+  for (const l of o.items) { if (l.recv) chk++; if (l.recv === 'bo' && !l.boDone) bo++; if (l.recv === 'ng' && !l.boDone) ng++; }
+  return { n, chk, bo, ng };
+}
+function recvBadge(o) {
+  const r = orderRecvState(o);
+  if (!r.chk) return '<span class="badge b-sup">入荷未チェック</span>';
+  const a = [];
+  if (r.chk < r.n) a.push(`<span class="badge b-sup">未チェック${r.n - r.chk}</span>`);
+  if (r.bo) a.push(`<span class="badge b-lot">注残${r.bo}</span>`);
+  if (r.ng) a.push(`<span class="badge b-warn">要再発注${r.ng}</span>`);
+  if (!a.length) a.push('<span class="badge b-ok">入荷済</span>');
+  return a.join('');
+}
+function openRecvCheck(o) {
+  const btn = (i, v, label, cur) => `<button class="small seg ${cur === v ? 'on-' + v : ''}" data-i="${i}" data-v="${v}">${label}</button>`;
+  modal(`<h3>入荷チェック　${esc(o.supplier)}　${esc(o.no)}</h3>
+    <div style="font-size:14px">${esc(o.date)} 発注・${o.items.length}品目　<span class="badge b-lot">${esc(policyText(o.supplier))}</span></div>
+    <div style="margin:10px 0"><button class="small" id="rc-allok">未チェックをすべて「入荷」にする</button></div>
+    <div style="max-height:55vh;overflow:auto"><table class="t" id="rc-t"></table></div>
+    <div class="acts"><button data-x="0">キャンセル</button><button class="primary" data-x="1">保存</button></div>`, el => {
+    const work = o.items.map(l => ({ recv: l.recv || '', boQty: l.boQty || null }));
+    const rowsHTML2 = () => o.items.map((l, i) => { const w = work[i]; return `<tr><td>${esc(l.code)}</td><td>${esc(l.name)}${l.note ? `<br><span class="badge b-warn">${esc(l.note)}</span>` : ''}</td><td class="num">${l.qty}${esc(l.unit || '')}</td>
+      <td style="white-space:nowrap">${btn(i, 'ok', '入荷', w.recv)} ${btn(i, 'bo', '欠品・注残あり', w.recv)} ${btn(i, 'ng', '欠品・注残なし', w.recv)}
+      ${w.recv === 'bo' || w.recv === 'ng' ? `<div style="margin-top:4px;font-size:13px">欠品数 <input type="number" inputmode="numeric" min="1" max="${l.qty}" data-bq="${i}" value="${w.boQty || l.qty}" style="width:64px;padding:4px"></div>` : ''}</td></tr>`; }).join('');
+    $('#rc-t', el).innerHTML = rowsHTML2();
+    $('#rc-t', el).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; const w = work[+b.dataset.i]; w.recv = w.recv === b.dataset.v ? '' : b.dataset.v; $('#rc-t', el).innerHTML = rowsHTML2(); };
+    $('#rc-t', el).onchange = e => { const i = e.target.dataset.bq; if (i != null) work[+i].boQty = Math.max(1, Math.min(o.items[+i].qty, toNum(e.target.value) || o.items[+i].qty)); };
+    $('#rc-allok', el).onclick = () => { work.forEach(w => { if (!w.recv) w.recv = 'ok'; }); $('#rc-t', el).innerHTML = rowsHTML2(); };
+    $('[data-x="0"]', el).onclick = closeModal;
+    $('[data-x="1"]', el).onclick = async () => {
+      const now = new Date().toISOString();
+      o.items.forEach((l, i) => {
+        const w = work[i];
+        if (w.recv !== (l.recv || '')) { l.recv = w.recv; l.recvAt = w.recv ? now : null; l.boDone = null; l.boDoneAt = null; }
+        l.boQty = (w.recv === 'bo' || w.recv === 'ng') ? (w.boQty || l.qty) : null;
+      });
+      await put('orders', o); closeModal(); renderHistory(); renderBoCount();
+      const r = orderRecvState(o);
+      toast(r.bo || r.ng ? `保存しました（注残${r.bo}件・要再発注${r.ng}件は「注残」タブで管理できます）` : '保存しました', 3500);
+    };
+  });
+}
+function boLines() {
+  const out = [];
+  for (const o of S.orders) o.items.forEach((l, i) => { if ((l.recv === 'bo' || l.recv === 'ng') && !l.boDone) out.push({ o, l, i }); });
+  return out;
+}
+function renderBoCount() {
+  const n = boLines().length; const b = $('#pages button[data-p="backorder"]');
+  if (b) b.innerHTML = `注残${n ? `<span class="cnt" style="margin-left:4px">${n}</span>` : ''}`;
+}
+function renderBackorder() {
+  const all = boLines();
+  const sel = $('#bo-sup'); const cur = sel.value;
+  const sups = [...new Set(all.map(x => x.o.supplier))];
+  sel.innerHTML = '<option value="">全仕入先</option>' + sups.map(s => `<option ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  const list = all.filter(x => !cur || x.o.supplier === cur);
+  const wait = list.filter(x => x.l.recv === 'bo'), need = list.filter(x => x.l.recv === 'ng');
+  const row = (x, kind) => `<tr data-o="${x.o.id}" data-i="${x.i}"><td>${esc(x.o.supplier)}<br><small class="chk">${esc(x.o.no)}・${esc(x.o.date)}</small></td>
+    <td>${esc(x.l.code)}</td><td>${esc(x.l.name)}${x.l.note ? `<br><span class="badge b-warn">${esc(x.l.note)}</span>` : ''}</td><td class="num">${x.l.boQty || x.l.qty}${esc(x.l.unit || '')}</td>
+    <td style="white-space:nowrap;text-align:right">${kind === 'bo'
+      ? '<button class="small" data-a="arrived">入荷した</button> <button class="small" data-a="toNg">キャンセルになった</button>'
+      : '<button class="small primary" data-a="reorder">発注中に入れる</button> <button class="small" data-a="unneeded">不要</button>'}</td></tr>`;
+  $('#bolist').innerHTML = `
+    <div class="card"><h3>注残あり（メーカーが残してくれている・入荷待ち）　${wait.length}件</h3>
+      ${wait.length ? `<table class="t">${wait.map(x => row(x, 'bo')).join('')}</table>` : '<div class="chk">ありません</div>'}</div>
+    <div class="card"><h3>要再発注（注残が残らなかった）　${need.length}件</h3>
+      ${need.length ? `<table class="t">${need.map(x => row(x, 'ng')).join('')}</table>` : '<div class="chk">ありません</div>'}</div>
+    <div class="chk" style="margin:0 14px 14px">入荷チェックは「履歴」タブの各発注の「入荷チェック」から行います。</div>`;
+}
+async function onBoAction(btn) {
+  const tr = btn.closest('tr'); const o = S.orders.find(x => x.id === +tr.dataset.o); const l = o.items[+tr.dataset.i];
+  const a = btn.dataset.a; const now = new Date().toISOString();
+  if (a === 'arrived') { l.boDone = 'arrived'; l.boDoneAt = now; }
+  if (a === 'toNg') { l.recv = 'ng'; }
+  if (a === 'unneeded') { if (!(await confirmBox(`「${l.name}」を再発注しないで一覧から消しますか？`, '消す'))) return; l.boDone = 'unneeded'; l.boDoneAt = now; }
+  if (a === 'reorder') {
+    const p = S.byId.get(l.pid);
+    if (!p) { toast('この商品は商品マスタに見つかりません。商品を登録してから発注してください', 4000); return; }
+    const c = cartOf(p.supplier); const it = c.get(p.id) || { qty: 0, note: '' };
+    it.qty += (l.boQty || l.qty); if (l.note && !it.note) it.note = l.note; c.set(p.id, it); saveCart(p.supplier);
+    l.boDone = 'reordered'; l.boDoneAt = now;
+    toast(`${p.supplier} の発注中に追加しました（${l.boQty || l.qty}${l.unit || ''}）`);
+  }
+  await put('orders', o); renderBackorder(); renderBoCount();
+}
+
+boot().catch(e => { console.error(e); $('#loading-msg').innerHTML = `<span class="err">起動できませんでした：${esc(e.message || e)}</span>`; });

@@ -66,6 +66,11 @@ main{flex:1;overflow:hidden;position:relative}
 .b-warn{background:var(--warn-bg);color:var(--warn)}
 .b-sup{background:#eef0f3;color:var(--sub)}
 .b-ok{background:var(--ok-bg);color:var(--ok)}
+.chip .due{display:block;font-size:11px;font-weight:600;margin-top:1px}
+.due-over{color:#fff;background:var(--danger);border-radius:4px;padding:0 4px}.due-today{color:#fff;background:#d9480f;border-radius:4px;padding:0 4px}.due-soon{color:var(--warn)}.due-later{color:var(--sub)}
+.due-t-over,.due-t-today{color:var(--danger)}.due-t-soon{color:var(--warn)}
+button.seg{border-radius:6px}button.seg.on-ok{background:var(--ok);color:#fff;border-color:var(--ok)}button.seg.on-bo{background:var(--accent);color:#fff;border-color:var(--accent)}button.seg.on-ng{background:var(--danger);color:#fff;border-color:var(--danger)}
+.pages .cnt{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:#e03131;color:#fff;font-size:11px;text-align:center}
 .qty{display:flex;align-items:center;justify-content:flex-end;gap:4px}
 .qty button{width:40px;height:38px;padding:0;font-size:20px}
 .qty input{width:58px;text-align:center;height:38px;padding:4px}
@@ -146,6 +151,7 @@ html.standalone #printview .pbar{padding-top:calc(max(env(safe-area-inset-top), 
       <div class="pages" id="pages">
         <button data-p="order" class="on">発注</button>
         <button data-p="history">履歴</button>
+        <button data-p="backorder">注残</button>
         <button data-p="master">商品マスタ</button>
         <button data-p="settings">設定</button>
       </div>
@@ -163,6 +169,7 @@ html.standalone #printview .pbar{padding-top:calc(max(env(safe-area-inset-top), 
         <label class="chk"><input type="checkbox" id="q-handled">取扱中のみ</label>
         <label class="chk"><input type="checkbox" id="q-cart">発注中のみ</label>
         <button class="small" id="btn-newprod">＋商品を登録</button>
+        <button class="small" id="btn-duelist">発注予定</button>
       </div>
       <div class="scroll" id="olist-wrap"><div class="list" id="olist"></div><div class="more" id="omore"></div></div>
       <div class="footer">
@@ -187,6 +194,11 @@ html.standalone #printview .pbar{padding-top:calc(max(env(safe-area-inset-top), 
       </div>
       <div class="scroll"><div class="list" id="hlist"></div></div>
     </section>
+    <!-- 注残 -->
+    <section class="page" id="p-backorder">
+      <div class="toolbar"><select id="bo-sup"><option value="">全仕入先</option></select></div>
+      <div class="scroll" id="bolist"></div>
+    </section>
     <!-- 商品マスタ -->
     <section class="page" id="p-master">
       <div class="toolbar">
@@ -195,6 +207,7 @@ html.standalone #printview .pbar{padding-top:calc(max(env(safe-area-inset-top), 
         <label class="chk"><input type="checkbox" id="m-handled">取扱中のみ</label>
         <label class="chk"><input type="checkbox" id="m-check">要確認のみ</label>
         <button id="m-add" class="small">＋追加</button>
+        <button id="m-bulk" class="small">まとめて変更</button>
         <button id="m-import" class="small">CSV読込</button>
         <button id="m-export" class="small">CSV出力</button>
         <input type="file" id="m-file" accept=".csv,text/csv" hidden>
@@ -222,5 +235,6 @@ html.standalone #printview .pbar{padding-top:calc(max(env(safe-area-inset-top), 
 <script>if(navigator.standalone||matchMedia("(display-mode: standalone)").matches)document.documentElement.classList.add("standalone")</script>
 <script src="zxing.min.js"></script>
 <script src="app.js"></script>
+<script src="features.js"></script>
 </body>
 </html>
