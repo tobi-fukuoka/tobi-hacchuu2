@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -333,7 +333,22 @@ function cartLines(sup) {
     return { pid, code: p.code, name: p.name, jan: p.jan, qty: v.qty, unit: p.unit || '個', jodai: p.jodai, rate: rateOf(p), note: v.note || '', lot: p.lot || null };
   }).filter(Boolean);
 }
-function fitCls(t, w) { const n = [...String(t || '')].reduce((a, c) => a + (c.charCodeAt(0) > 0xff ? 1 : 0.55), 0); return n <= w ? '' : n <= w * 1.3 ? 'fs1' : 'fs2'; }
+// 長い商品名・備考：まず文字を小さくして1行に収め、それでも入らなければ折り返して全部表示する
+function fitSheetCells(root) {
+  for (const td of root.querySelectorAll('table.sh td.fit')) {
+    if (!td.textContent) continue;
+    td.style.whiteSpace = 'nowrap'; td.style.height = ''; td.style.fontSize = '';
+    let size = 9;
+    const sp = td.firstElementChild; const cs = getComputedStyle(td);
+    const avail = () => td.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const over = () => sp.offsetWidth > avail() * 0.95;
+    while (over() && size > 6.5) { size -= 0.25; td.style.fontSize = size + 'pt'; }
+    if (over()) {
+      td.style.whiteSpace = 'normal'; td.style.wordBreak = 'break-all'; td.style.lineHeight = '1.1'; td.style.fontSize = '7.5pt';
+      td.style.paddingTop = '0.4mm'; td.style.paddingBottom = '0.4mm';
+    }
+  }
+}
 function sheetHTML(o) {
   const s = S.supMap.get(o.supplier) || { name: o.supplier };
   const shop = o.shop || S.shop;
@@ -345,7 +360,7 @@ function sheetHTML(o) {
   for (let pg = 0; pg < pages; pg++) {
     const part = lines.slice(pg * ROWS_PER_SHEET, (pg + 1) * ROWS_PER_SHEET);
     const last = pg === pages - 1;
-    const rows = part.map((l, i) => `<tr><td class="c">${pg * ROWS_PER_SHEET + i + 1}</td><td>${esc(l.code)}</td><td class="${fitCls(l.name, 30)}">${esc(l.name)}</td><td class="c">${l.qty}</td><td class="c">${esc(l.unit)}</td><td class="r">${l.jodai != null ? yen(l.jodai) : ''}</td><td class="r">${l.jodai != null ? yen(l.jodai * l.qty) : ''}</td><td class="${fitCls(l.note, 11)}">${esc(l.note)}</td></tr>`).join('');
+    const rows = part.map((l, i) => `<tr><td class="c">${pg * ROWS_PER_SHEET + i + 1}</td><td>${esc(l.code)}</td><td class="fit"><span>${esc(l.name)}</span></td><td class="c">${l.qty}</td><td class="c">${esc(l.unit)}</td><td class="r">${l.jodai != null ? yen(l.jodai) : ''}</td><td class="r">${l.jodai != null ? yen(l.jodai * l.qty) : ''}</td><td class="fit"><span>${esc(l.note)}</span></td></tr>`).join('');
     html += `<div class="sheet">
       <div class="sh-top"><div class="sh-title">発注書</div><div class="sh-no">No. ${esc(o.no || '（未確定）')}<br>発注日 ${jpDate(o.date || today())}</div></div>
       <div class="sh-mid">
@@ -378,7 +393,7 @@ async function buildPDF(o) {
   await loadScript('html2canvas.min.js'); await loadScript('jspdf.umd.min.js');
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm;background:#fff';
-  box.innerHTML = sheetHTML(o); document.body.appendChild(box);
+  box.innerHTML = sheetHTML(o); document.body.appendChild(box); fitSheetCells(box);
   try {
     const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
     const sheets = $$('.sheet', box);
@@ -413,6 +428,7 @@ function openPrintView(o) {
   $('#sheets').innerHTML = sheetHTML(o);
   $('#pv-title').textContent = `発注書　${o.supplier}　${o.no || '（未確定・確認用）'}　${o.items.length}品目`;
   $('#printview').classList.add('on');
+  fitSheetCells($('#sheets'));
   fitSheets();
 }
 function fitSheets() {
