@@ -124,18 +124,19 @@ function openDueForm(name) {
   modal(`<h3>発注期限　${esc(s.name)}</h3>
     <div style="font-size:14px;color:#5c6470">付箋の代わりです。「この日までに発注する」を入れておくと、仕入先のボタンに表示されます。発注を確定すると消えます。</div>
     <div class="grid2" style="margin-top:12px">
-      <div class="field"><label>期限日</label><input type="date" id="du-date" value="${esc(s.dueDate || '')}"></div>
-      <div class="field"><label>時刻（空欄＝その日中）</label><input type="time" id="du-time" value="${esc(s.dueTime || '')}"></div>
+      <div class="field"><label>期限日</label><div class="inrow"><input type="date" id="du-date" value="${esc(s.dueDate || '')}"><button class="small" data-clr="du-date">クリア</button></div></div>
+      <div class="field"><label>時刻（空欄＝その日中）</label><div class="inrow"><input type="time" id="du-time" value="${esc(s.dueTime || '')}"><button class="small" data-clr="du-time">クリア</button></div></div>
       <div class="field" style="grid-column:1/-1"><label>メモ（例：山田様 客注 12/10に間に合わせる）</label><input id="du-memo" value="${esc(s.dueMemo || '')}"></div>
     </div>
     <h3 style="margin-top:16px;font-size:15px">毎週の決まった期限</h3>
     <div style="font-size:13px;color:#5c6470">期限日が入っていないときは、毎週の期限を表示します（その週に発注を確定すると、次の週の期限に変わります）。</div>
     <div class="grid2" style="margin-top:8px">
       <div class="field"><label>曜日</label><select id="du-dow"><option value="">なし</option>${DOW.map((d, i) => `<option value="${i}" ${wk === String(i) ? 'selected' : ''}>${d}曜日</option>`).join('')}</select></div>
-      <div class="field"><label>時刻</label><input type="time" id="du-wtime" value="${esc(s.weeklyTime || '')}"></div>
+      <div class="field"><label>時刻</label><div class="inrow"><input type="time" id="du-wtime" value="${esc(s.weeklyTime || '')}"><button class="small" data-clr="du-wtime">クリア</button></div></div>
     </div>
-    <div class="acts"><button class="danger" id="du-clear">期限日を消す</button><span class="spacer"></span><button id="du-cancel">キャンセル</button><button class="primary" id="du-save">保存</button></div>`, el => {
+    <div class="acts"><button class="danger" id="du-clear">期限日・メモを消して閉じる</button><span class="spacer"></span><button id="du-cancel">キャンセル</button><button class="primary" id="du-save">保存</button></div>`, el => {
     $('#du-cancel', el).onclick = closeModal;
+    $$('[data-clr]', el).forEach(b => b.onclick = () => { const i = $('#' + b.dataset.clr, el); i.value = ''; i.defaultValue = ''; if (b.dataset.clr === 'du-date') { $('#du-time', el).value = ''; $('#du-memo', el).value = ''; } });
     $('#du-clear', el).onclick = async () => { s.dueDate = ''; s.dueTime = ''; s.dueMemo = ''; await put('suppliers', s); closeModal(); afterDueChange(); toast('期限日を消しました'); };
     $('#du-save', el).onclick = async () => {
       s.dueDate = $('#du-date', el).value; s.dueTime = $('#du-time', el).value; s.dueMemo = $('#du-memo', el).value.trim();
