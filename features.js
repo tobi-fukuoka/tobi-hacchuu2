@@ -188,22 +188,21 @@ function openRecvCheck(o) {
   const btn = (i, v, label, cur) => `<button class="small seg ${cur === v ? 'on-' + v : ''}" data-i="${i}" data-v="${v}">${label}</button>`;
   modal(`<h3>入荷チェック　${esc(o.supplier)}　${esc(o.no)}</h3>
     <div style="font-size:14px">${esc(o.date)} 発注・${o.items.length}品目　<span class="badge b-lot">${esc(policyText(o.supplier))}</span></div>
-    <div style="margin:10px 0"><button class="small" id="rc-allok">未チェックをすべて「入荷」にする</button></div>
+    <div style="margin:10px 0;font-size:14px;color:#5c6470">欠品した商品だけ「欠品・注残あり」か「欠品・注残なし」を押してください。それ以外の商品は、保存すると「入荷」になります。</div>
     <div style="max-height:55vh;overflow:auto"><table class="t" id="rc-t"></table></div>
     <div class="acts"><button data-x="0">キャンセル</button><button class="primary" data-x="1">保存</button></div>`, el => {
-    const work = o.items.map(l => ({ recv: l.recv || '', boQty: l.boQty || null }));
+    const work = o.items.map(l => ({ recv: l.recv === 'ok' ? '' : (l.recv || ''), boQty: l.boQty || null }));
     const rowsHTML2 = () => o.items.map((l, i) => { const w = work[i]; return `<tr><td>${esc(l.code)}</td><td>${esc(l.name)}${l.note ? `<br><span class="badge b-warn">${esc(l.note)}</span>` : ''}</td><td class="num">${l.qty}${esc(l.unit || '')}</td>
-      <td style="white-space:nowrap">${btn(i, 'ok', '入荷', w.recv)} ${btn(i, 'bo', '欠品・注残あり', w.recv)} ${btn(i, 'ng', '欠品・注残なし', w.recv)}
+      <td style="white-space:nowrap">${btn(i, 'bo', '欠品・注残あり', w.recv)} ${btn(i, 'ng', '欠品・注残なし', w.recv)}
       ${w.recv === 'bo' || w.recv === 'ng' ? `<div style="margin-top:4px;font-size:13px">欠品数 <input type="number" inputmode="numeric" min="1" max="${l.qty}" data-bq="${i}" value="${w.boQty || l.qty}" style="width:64px;padding:4px"></div>` : ''}</td></tr>`; }).join('');
     $('#rc-t', el).innerHTML = rowsHTML2();
     $('#rc-t', el).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; const w = work[+b.dataset.i]; w.recv = w.recv === b.dataset.v ? '' : b.dataset.v; $('#rc-t', el).innerHTML = rowsHTML2(); };
     $('#rc-t', el).onchange = e => { const i = e.target.dataset.bq; if (i != null) work[+i].boQty = Math.max(1, Math.min(o.items[+i].qty, toNum(e.target.value) || o.items[+i].qty)); };
-    $('#rc-allok', el).onclick = () => { work.forEach(w => { if (!w.recv) w.recv = 'ok'; }); $('#rc-t', el).innerHTML = rowsHTML2(); };
     $('[data-x="0"]', el).onclick = closeModal;
     $('[data-x="1"]', el).onclick = async () => {
       const now = new Date().toISOString();
       o.items.forEach((l, i) => {
-        const w = work[i];
+        const w = work[i]; if (!w.recv) w.recv = 'ok';
         if (w.recv !== (l.recv || '')) { l.recv = w.recv; l.recvAt = w.recv ? now : null; l.boDone = null; l.boDoneAt = null; }
         l.boQty = (w.recv === 'bo' || w.recv === 'ng') ? (w.boQty || l.qty) : null;
       });

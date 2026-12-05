@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8.0';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -495,13 +495,60 @@ async function confirmOrder() {
 
 /* ---------- バーコード ---------- */
 let scanCtl = null;
+let scanSess = new Map(); // このカメラ画面で読み取った商品 pid -> {before:{qty,note}}
+function renderScanList() {
+  const el = $('#scanlist'); if (!el) return;
+  const items = [...scanSess.keys()].reverse().map(id => S.byId.get(id)).filter(Boolean);
+  el.innerHTML = items.length ? `<div style="font-size:13px;color:#5c6470;margin-bottom:4px">読み取った商品（${items.length}件）　数量・備考はここで変えられます。×で読み取りを取り消します。</div>` +
+    items.map(p => {
+      const it = cartOf(p.supplier).get(p.id) || { qty: 0, note: '' };
+      const odd = it.qty && p.lot > 1 && it.qty % p.lot;
+      return `<div class="scanrow" data-pid="${p.id}">
+        <div class="sr-top"><div class="sr-nm">${esc(p.name)}${lotLabel(p)}<span class="badge b-sup">${esc(p.supplier)}</span><small>${esc(p.code)}　${p.jodai != null ? '¥' + yen(p.jodai) : ''}</small></div>
+          <div class="qty"><button data-sa="minus">−</button><input type="number" inputmode="numeric" min="0" value="${it.qty || 0}" data-sa="qty"><button data-sa="plus">＋</button></div>
+          <button class="small danger" data-sa="cancel" title="読み取りを取り消す">×</button></div>
+        <div class="noteline"><label>客注・備考</label><input data-sa="note" value="${esc(it.note || '')}" placeholder="例：客注 12/5 山田様"></div>
+        ${odd ? `<div class="lotwarn">※${p.lot}${esc(p.unit || '個')}単位の商品です</div>` : ''}
+      </div>`;
+    }).join('') : '';
+}
+function cancelScanItem(p) {
+  const ses = scanSess.get(p.id); if (!ses) return;
+  const c = cartOf(p.supplier);
+  if (!ses.before.qty && !ses.before.note) c.delete(p.id); else c.set(p.id, { ...ses.before });
+  saveCart(p.supplier); scanSess.delete(p.id);
+  renderFooter(); renderFreeShip(); renderChipCount(p.supplier); renderScanList();
+  if ($('#scanmsg')) $('#scanmsg').textContent = `取り消しました：${p.name}`;
+}
 async function openScanner() {
+  scanSess = new Map();
   modal(`<h3>バーコード読取</h3><video id="scanv" playsinline muted></video>
     <div id="scanmsg" style="margin-top:8px;font-size:14px">商品のバーコードをカメラに向けてください</div>
-    <div class="acts"><button data-x="close" class="primary">閉じる</button></div>`, el => { $('[data-x="close"]', el).onclick = stopScanner; });
+    <div id="scanchoice"></div>
+    <div id="scanlist" style="margin-top:8px"></div>
+    <div class="acts"><button data-x="close" class="primary">完了して閉じる</button></div>`, el => {
+    $('[data-x="close"]', el).onclick = stopScanner;
+    const sl = $('#scanlist', el);
+    sl.addEventListener('click', e => {
+      const b = e.target.closest('button[data-sa]'); if (!b) return;
+      const p = S.byId.get(+b.closest('[data-pid]').dataset.pid); if (!p) return;
+      const it = cartOf(p.supplier).get(p.id); const q = it?.qty || 0; const step = p.lot > 1 ? p.lot : 1;
+      if (b.dataset.sa === 'plus') setQty(p, q + step, { noRow: true });
+      if (b.dataset.sa === 'minus') setQty(p, Math.max(0, q % step ? q - (q % step) : q - step), { noRow: true });
+      if (b.dataset.sa === 'cancel') { cancelScanItem(p); return; }
+      renderScanList();
+    });
+    sl.addEventListener('change', e => {
+      const i = e.target; const row = i.closest('[data-pid]'); if (!row) return;
+      const p = S.byId.get(+row.dataset.pid);
+      if (i.dataset.sa === 'qty') { setQty(p, toNum(i.value) || 0, { noRow: true }); renderScanList(); }
+      if (i.dataset.sa === 'note') { const c = cartOf(p.supplier); const it = c.get(p.id) || { qty: 0, note: '' }; it.note = i.value; c.set(p.id, it); saveCart(p.supplier); }
+    });
+  });
   const video = $('#scanv');
   let last = '', lastAt = 0;
   const onCode = code => {
+    if (scanCtl && scanCtl.pause) return;
     const now = Date.now(); if (code === last && now - lastAt < 2000) return; last = code; lastAt = now;
     handleScan(code, true);
   };
@@ -535,6 +582,14 @@ function handleScan(raw, fromCamera) {
   const hits = (S.byJan.get(jan) || []).concat(jan !== raw ? (S.byJan.get(raw) || []) : []);
   const uniq = [...new Set(hits)];
   if (uniq.length === 1) { addFromScan(uniq[0], fromCamera); return; }
+  if (fromCamera && uniq.length > 1 && $('#scanchoice')) {
+    scanCtl && (scanCtl.pause = true);
+    $('#scanchoice').innerHTML = `<div class="card" style="margin:8px 0"><b>同じJANの商品が${uniq.length}件あります。発注する商品を選んでください</b>
+      ${uniq.map(p => `<button style="display:block;width:100%;text-align:left;margin-top:6px" data-cid="${p.id}">${esc(p.supplier)}｜${esc(p.code)}　${esc(p.name)}　¥${yen(p.jodai)}</button>`).join('')}
+      <button class="small" style="margin-top:6px" data-cid="0">どれも違う（やめる）</button></div>`;
+    $$('#scanchoice button[data-cid]').forEach(b => b.onclick = () => { $('#scanchoice').innerHTML = ''; scanCtl && (scanCtl.pause = false); if (+b.dataset.cid) addFromScan(S.byId.get(+b.dataset.cid), true); });
+    return;
+  }
   if (fromCamera) stopScanner();
   if (uniq.length > 1) {
     modal(`<h3>同じJANの商品が${uniq.length}件あります</h3><div>発注する商品を選んでください（JAN ${esc(jan)}）</div>
@@ -550,11 +605,13 @@ function handleScan(raw, fromCamera) {
 }
 function addFromScan(p, fromCamera) {
   const it = cartOf(p.supplier).get(p.id);
+  if (fromCamera && !scanSess.has(p.id)) scanSess.set(p.id, { before: { qty: it?.qty || 0, note: it?.note || '' } });
+  else if (fromCamera) { const b = scanSess.get(p.id); scanSess.delete(p.id); scanSess.set(p.id, b); }
   const step = p.lot > 1 ? p.lot : 1;
   setQty(p, (it?.qty || 0) + step, { noRow: true });
   if (navigator.vibrate) navigator.vibrate(60);
   const msg = `${p.supplier}：${p.name}　＋${step}（計${cartOf(p.supplier).get(p.id).qty}）`;
-  if (fromCamera && $('#scanmsg')) $('#scanmsg').textContent = msg; else toast(msg);
+  if (fromCamera && $('#scanmsg')) { $('#scanmsg').textContent = msg; renderScanList(); } else toast(msg);
   if (p.supplier !== S.supplier || S.supMap.get(p.supplier)?.dept !== S.dept) {
     if (!fromCamera) jumpTo(p); else scanCtl && (scanCtl.lastP = p);
   } else if (!fromCamera) filterOrderList();
