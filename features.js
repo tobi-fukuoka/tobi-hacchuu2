@@ -257,4 +257,39 @@ async function onBoAction(btn) {
   await put('orders', o); renderBackorder(); renderBoCount();
 }
 
-boot().catch(e => { console.error(e); $('#loading-msg').innerHTML = `<span class="err">起動できませんでした：${esc(e.message || e)}</span>`; });
+/* ================= アプリの更新確認 ================= */
+async function serverVersion() {
+  const r = await fetch('app.js?v=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('サーバーに接続できません');
+  const m = (await r.text()).match(/APP_VERSION = '([\d.]+)'/);
+  return m ? m[1] : null;
+}
+async function forceUpdate() {
+  try { const regs = await navigator.serviceWorker?.getRegistrations?.() || []; for (const r of regs) await r.unregister(); } catch (e) { }
+  try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) { }
+  location.reload();
+}
+async function checkUpdateQuiet() {
+  if (!navigator.onLine) return;
+  try {
+    const v = await serverVersion();
+    if (v && v !== APP_VERSION) {
+      if ($('#modal').classList.contains('on')) { toast(`新しい版（${v}）があります。「設定」→「最新版を確認する」から更新できます`, 6000); return; }
+      modal(`<h3>新しい版があります</h3><div>今の版：${APP_VERSION}　→　新しい版：${esc(v)}</div>
+        <div style="margin-top:8px;font-size:14px;color:#5c6470">「更新する」を押すと、新しい版を読み込み直します。商品マスタ・発注履歴・発注中のデータは消えません。</div>
+        <div class="acts"><button data-x="0">あとで</button><button class="primary" data-x="1">更新する</button></div>`, el => {
+        $('[data-x="0"]', el).onclick = closeModal; $('[data-x="1"]', el).onclick = forceUpdate;
+      });
+    }
+  } catch (e) { }
+}
+async function checkUpdateManual() {
+  const el = $('#s-upd-msg'); el.textContent = '確認中…';
+  try {
+    const v = await serverVersion();
+    if (v === APP_VERSION) el.textContent = `最新の版です（${APP_VERSION}）。`;
+    else { el.innerHTML = `サーバーの版：${esc(v || '不明')}（このiPad：${APP_VERSION}）`; if (await confirmBox(`新しい版（${v}）を読み込み直しますか？\nデータは消えません。`, '更新する')) forceUpdate(); }
+  } catch (e) { el.textContent = 'インターネットにつながっていないため確認できません。'; }
+}
+
+boot().then(() => setTimeout(checkUpdateQuiet, 2500)).catch(e => { console.error(e); $('#loading-msg').innerHTML = `<span class="err">起動できませんでした：${esc(e.message || e)}</span>`; });

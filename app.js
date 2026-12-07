@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -848,6 +848,9 @@ function renderSettings() {
     <div class="chk" style="margin-bottom:8px">データはこのiPadの中だけに保存されています。月に1回くらい、バックアップをファイルに保存しておくと安心です。前回から30日たつと、アプリを開いたときにお知らせします。</div>
     <button id="s-backup">バックアップを保存</button> <button id="s-restore">バックアップから戻す</button><input type="file" id="s-restore-file" accept=".json,application/json" hidden>
     <div class="chk" style="margin-top:6px" id="s-info"></div></div>
+  <div class="card"><h3>アプリの更新</h3>
+    <div class="chk">このiPadの版：${APP_VERSION}。アプリを開いたときに新しい版があれば、自動でお知らせします。</div>
+    <div style="margin-top:8px"><button id="s-upd">最新版を確認する</button> <span class="chk" id="s-upd-msg"></span></div></div>
   <div class="card"><h3>初期化</h3><button class="danger" id="s-reset">すべてのデータを消して最初からやり直す</button>
     <div class="chk" style="margin-top:6px">アプリ ${APP_VERSION}</div></div>`;
   Promise.all([kvGet('masterVersion', ''), kvGet('lastBackup', null)]).then(([v, lb]) => { $('#s-info').textContent = `前回のバックアップ：${lb ? lb.slice(0, 10) : 'まだありません'}　／　商品 ${S.products.length.toLocaleString()}件・発注履歴 ${S.orders.length}件・初期マスタ ${v}`; });
@@ -1042,6 +1045,7 @@ function bindUI() {
     if (t.dataset.br != null) { S.brandRates.splice(+t.dataset.br, 1); await kvSet('brandRates', S.brandRates); renderSettings(); }
     if (t.id === 's-br-add') { const r = toNum($('#s-br-rate').value); const mk = $('#s-br-maker').value.trim(); if (!mk || !r) { toast('メーカー名と掛率を入れてください'); return; } S.brandRates.push({ supplier: $('#s-br-sup').value, maker: mk, rate: r }); await kvSet('brandRates', S.brandRates); renderSettings(); }
     if (t.id === 's-backup') backupFlow(false);
+    if (t.id === 's-upd') checkUpdateManual();
     if (t.id === 's-restore') $('#s-restore-file').click();
     if (t.id === 's-reset') { if (await confirmBox('商品マスタ・発注履歴・設定をすべて消して、最初の状態に戻します。元に戻せません。よろしいですか？', 'すべて消す')) { db.close(); indexedDB.deleteDatabase(DB_NAME); setTimeout(() => location.reload(), 500); } }
   });
