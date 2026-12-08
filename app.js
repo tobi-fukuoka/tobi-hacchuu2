@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.9.1';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -1027,6 +1027,7 @@ function bindUI() {
   $('#bo-sup').onchange = renderBackorder;
   $('#bo-add').onclick = () => openManualBo();
   $('#bolist').onclick = e => { const b = e.target.closest('button[data-a]'); if (b) onBoAction(b); };
+  $('#bolist').onchange = e => { if (e.target.matches('input[data-eta]')) onBoEta(e.target); };
   $('#m-import').onclick = () => $('#m-file').click();
   $('#m-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCSV(f); };
   // 設定
