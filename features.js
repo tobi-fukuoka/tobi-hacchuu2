@@ -184,6 +184,14 @@ function recvBadge(o) {
   if (!a.length) a.push('<span class="badge b-ok">入荷済</span>');
   return a.join('');
 }
+const ETA_TBD = '未定';
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+/* 入荷予定日の入力欄（日付＋「未定」チェック） */
+function etaInputHTML(idx, v) {
+  const a = idx == null ? 'data-eta' : `data-eta="${idx}"`, at = idx == null ? 'data-eta-tbd' : `data-eta-tbd="${idx}"`;
+  const tbd = v === ETA_TBD;
+  return `<span class="eta-in"><input type="date" ${a} value="${isDate(v) ? esc(v) : ''}" ${tbd ? 'disabled' : ''} style="width:150px;padding:4px"><label class="eta-tbd"><input type="checkbox" ${at} ${tbd ? 'checked' : ''}>未定</label><button type="button" class="small eta-clr" ${idx == null ? 'data-a="etaclr"' : `data-etaclr="${idx}"`} ${v ? '' : 'disabled'}>クリア</button></span>`;
+}
 function openRecvCheck(o) {
   const btn = (i, v, label, cur) => `<button class="small seg ${cur === v ? 'on-' + v : ''}" data-i="${i}" data-v="${v}">${label}</button>`;
   modal(`<h3>入荷チェック　${esc(o.supplier)}　${esc(o.no)}</h3>
@@ -194,10 +202,12 @@ function openRecvCheck(o) {
     const work = o.items.map(l => ({ recv: l.recv === 'ok' ? '' : (l.recv || ''), boQty: l.boQty || null, eta: l.eta || '' }));
     const rowHTML = i => { const l = o.items[i]; const w = work[i]; return `<td>${esc(l.code)}</td><td>${esc(l.name)}${l.note ? `<br><span class="badge b-warn">${esc(l.note)}</span>` : ''}</td><td class="num">${l.qty}${esc(l.unit || '')}</td>
       <td style="white-space:nowrap">${btn(i, 'bo', '欠品・注残あり', w.recv)} ${btn(i, 'ng', '欠品・注残なし', w.recv)}
-      ${w.recv === 'bo' || w.recv === 'ng' ? `<div style="margin-top:4px;font-size:13px">欠品数 <input type="number" inputmode="numeric" min="1" max="${l.qty}" data-bq="${i}" value="${w.boQty || l.qty}" style="width:64px;padding:4px"></div>` : ''}${w.recv === 'bo' ? `<div style="margin-top:4px;font-size:13px">入荷予定日 <input type="date" data-eta="${i}" value="${esc(w.eta)}" style="width:150px;padding:4px"></div>` : ''}</td>`; };
+      ${w.recv === 'bo' || w.recv === 'ng' ? `<div style="margin-top:4px;font-size:13px">欠品数 <input type="number" inputmode="numeric" min="1" max="${l.qty}" data-bq="${i}" value="${w.boQty || l.qty}" style="width:64px;padding:4px"></div>` : ''}${w.recv === 'bo' ? `<div style="margin-top:4px;font-size:13px">入荷予定日 ${etaInputHTML(i, w.eta)}</div>` : ''}</td>`; };
     $('#rc-t', el).innerHTML = o.items.map((l, i) => `<tr data-r="${i}">${rowHTML(i)}</tr>`).join('');
-    $('#rc-t', el).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; const i = +b.dataset.i; const w = work[i]; w.recv = w.recv === b.dataset.v ? '' : b.dataset.v; const tr = b.closest('tr'); tr.innerHTML = rowHTML(i); };
-    $('#rc-t', el).onchange = e => { if (e.target.dataset.eta != null) { work[+e.target.dataset.eta].eta = e.target.value; return; } const i = e.target.dataset.bq; if (i != null) work[+i].boQty = Math.max(1, Math.min(o.items[+i].qty, toNum(e.target.value) || o.items[+i].qty)); };
+    $('#rc-t', el).onclick = e => { const c = e.target.closest('button[data-etaclr]'); if (c) { const i = +c.dataset.etaclr; work[i].eta = ''; c.closest('tr').innerHTML = rowHTML(i); return; }
+      const b = e.target.closest('button[data-v]'); if (!b) return; const i = +b.dataset.i; const w = work[i]; w.recv = w.recv === b.dataset.v ? '' : b.dataset.v; const tr = b.closest('tr'); tr.innerHTML = rowHTML(i); };
+    $('#rc-t', el).onchange = e => { if (e.target.hasAttribute('data-eta-tbd')) { const i = +e.target.getAttribute('data-eta-tbd'); work[i].eta = e.target.checked ? ETA_TBD : ''; const tr = e.target.closest('tr'); tr.innerHTML = rowHTML(i); return; }
+      if (e.target.dataset.eta != null) { const i = +e.target.dataset.eta; work[i].eta = e.target.value; const cb = e.target.closest('tr').querySelector('button[data-etaclr]'); if (cb) cb.disabled = !e.target.value; return; } const i = e.target.dataset.bq; if (i != null) work[+i].boQty = Math.max(1, Math.min(o.items[+i].qty, toNum(e.target.value) || o.items[+i].qty)); };
     $('[data-x="0"]', el).onclick = closeModal;
     $('[data-x="1"]', el).onclick = async () => {
       const now = new Date().toISOString();
@@ -229,18 +239,20 @@ function renderBackorder() {
   sel.innerHTML = '<option value="">全仕入先</option>' + sups.map(s => `<option ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('');
   const list = all.filter(x => !cur || x.o.supplier === cur);
   const td = today();
-  const etaSort = (a, b) => (a.l.eta || '9999') < (b.l.eta || '9999') ? -1 : (a.l.eta || '9999') > (b.l.eta || '9999') ? 1 : (a.o.date < b.o.date ? -1 : 1);
+  const ek = x => isDate(x.l.eta) ? '0' + x.l.eta : x.l.eta === ETA_TBD ? '1' : '2';
+  const etaSort = (a, b) => ek(a) < ek(b) ? -1 : ek(a) > ek(b) ? 1 : (a.o.date < b.o.date ? -1 : 1);
   const wait = list.filter(x => x.l.recv === 'bo').sort(etaSort), need = list.filter(x => x.l.recv === 'ng');
-  const over = wait.filter(x => x.l.eta && x.l.eta < td).length;
-  const etaCell = x => { const e = x.l.eta || ''; const st = !e ? '' : e < td ? 'eta-over' : e === td ? 'eta-today' : '';
-    return `<td style="white-space:nowrap"><div class="chk" style="font-size:12px">入荷予定日${st === 'eta-over' ? '<b style="color:var(--danger)">（過ぎています）</b>' : st === 'eta-today' ? '<b style="color:#d9480f">（今日）</b>' : ''}</div><input type="date" data-eta value="${esc(e)}" style="width:150px;padding:4px"></td>`; };
-  const row = (x, kind) => `<tr data-o="${x.o.id}" data-i="${x.i}" class="${kind === 'bo' && x.l.eta ? (x.l.eta < td ? 'eta-over' : x.l.eta === td ? 'eta-today' : '') : ''}"><td>${esc(x.o.supplier)}<br><small class="chk">${x.o.manual ? '<span class="badge b-fax">手書きFAX</span>' : esc(x.o.no)}・${esc(x.o.date)}</small></td>
+  const etaSt = x => !isDate(x.l.eta) ? '' : x.l.eta < td ? 'eta-over' : x.l.eta === td ? 'eta-today' : '';
+  const over = wait.filter(x => etaSt(x) === 'eta-over').length;
+  const etaCell = x => { const e = x.l.eta || ''; const st = etaSt(x);
+    return `<td style="white-space:nowrap"><div class="chk" style="font-size:12px">入荷予定日${st === 'eta-over' ? '<b style="color:var(--danger)">（過ぎています）</b>' : st === 'eta-today' ? '<b style="color:#d9480f">（今日）</b>' : ''}</div>${etaInputHTML(null, e)}</td>`; };
+  const row = (x, kind) => `<tr data-o="${x.o.id}" data-i="${x.i}" class="${kind === 'bo' ? etaSt(x) : ''}"><td>${esc(x.o.supplier)}<br><small class="chk">${x.o.manual ? '<span class="badge b-fax">手書きFAX</span>' : esc(x.o.no)}・${esc(x.o.date)}</small></td>
     <td>${esc(x.l.code)}</td><td>${esc(x.l.name)}${x.l.note ? `<br><span class="badge b-warn">${esc(x.l.note)}</span>` : ''}</td><td class="num">${x.l.boQty || x.l.qty}${esc(x.l.unit || '')}</td>${kind === 'bo' ? etaCell(x) : ''}
     <td style="white-space:nowrap;text-align:right">${kind === 'bo'
       ? '<button class="small" data-a="arrived">入荷した</button> <button class="small" data-a="toNg">キャンセルになった</button>'
       : '<button class="small primary" data-a="reorder">発注中に入れる</button> <button class="small" data-a="unneeded">不要</button>'}${x.o.manual ? '<br><button class="small" data-a="mdel" style="margin-top:4px">登録を削除</button>' : ''}</td></tr>`;
   $('#bolist').innerHTML = `
-    <div class="card"><h3>注残あり（メーカーが残してくれている・入荷待ち）　${wait.length}件${over ? `　<span class="due-over">予定日超過 ${over}件</span>` : ''}</h3><div class="chk" style="margin:-6px 0 8px">入荷予定日が近い順（未入力は下）に並んでいます。</div>
+    <div class="card"><h3>注残あり（メーカーが残してくれている・入荷待ち）　${wait.length}件${over ? `　<span class="due-over">予定日超過 ${over}件</span>` : ''}</h3><div class="chk" style="margin:-6px 0 8px">入荷予定日が近い順 →「未定」→ 未入力 の順に並んでいます。</div>
       ${wait.length ? `<table class="t">${wait.map(x => row(x, 'bo')).join('')}</table>` : '<div class="chk">ありません</div>'}</div>
     <div class="card"><h3>要再発注（注残が残らなかった）　${need.length}件</h3>
       ${need.length ? `<table class="t">${need.map(x => row(x, 'ng')).join('')}</table>` : '<div class="chk">ありません</div>'}</div>
@@ -249,6 +261,7 @@ function renderBackorder() {
 async function onBoAction(btn) {
   const tr = btn.closest('tr'); const o = S.orders.find(x => x.id === +tr.dataset.o); const l = o.items[+tr.dataset.i];
   const a = btn.dataset.a; const now = new Date().toISOString();
+  if (a === 'etaclr') { l.eta = null; await put('orders', o); renderBackorder(); toast('入荷予定日をクリアしました'); return; }
   if (a === 'mdel') { if (!(await confirmBox(`手書きFAXで登録した「${l.name}」を削除しますか？\n（間違えて登録したとき用です）`, '削除'))) return; await del('orders', o.id); S.orders = S.orders.filter(x => x !== o); renderBackorder(); renderBoCount(); return; }
   if (a === 'arrived') { l.boDone = 'arrived'; l.boDoneAt = now; }
   if (a === 'toNg') { l.recv = 'ng'; }
@@ -266,8 +279,10 @@ async function onBoAction(btn) {
 
 async function onBoEta(inp) {
   const tr = inp.closest('tr'); const o = S.orders.find(x => x.id === +tr.dataset.o); if (!o) return;
-  const l = o.items[+tr.dataset.i]; l.eta = inp.value || null;
-  await put('orders', o); renderBackorder(); toast(l.eta ? `入荷予定日を ${l.eta} にしました` : '入荷予定日を消しました');
+  const l = o.items[+tr.dataset.i];
+  if (inp.hasAttribute('data-eta-tbd')) l.eta = inp.checked ? ETA_TBD : null; else l.eta = inp.value || null;
+  await put('orders', o); renderBackorder();
+  toast(l.eta === ETA_TBD ? '入荷予定日を「未定」にしました' : l.eta ? `入荷予定日を ${l.eta} にしました` : '入荷予定日を消しました');
 }
 
 /* ================= 手書きFAXの注残を手入力 ================= */
@@ -285,7 +300,7 @@ function openManualBo() {
       <div class="field" style="width:90px"><label>単位</label><input id="mb-unit" value="個"></div>
       <div class="field" style="flex:1"><label>発注日</label><input id="mb-date" type="date" value="${today()}"></div></div>
     <div class="field"><label>区分</label><div class="seg2"><button data-k="bo" class="on">注残あり（入荷待ち）</button><button data-k="ng">要再発注</button></div></div>
-    <div class="field" id="mb-eta-f"><label>入荷予定日（分かれば）</label><input id="mb-eta" type="date"></div>
+    <div class="field" id="mb-eta-f"><label>入荷予定日（分かれば）</label><span class="eta-in"><input id="mb-eta" type="date" style="flex:1"><label class="eta-tbd"><input type="checkbox" id="mb-eta-tbd">未定</label><button type="button" class="small eta-clr" id="mb-eta-clr">クリア</button></span></div>
     <div class="field"><label>備考（客注・お客様名・入荷予定など）</label><input id="mb-note"></div>
     <div class="acts"><button data-x="0">キャンセル</button><button class="primary" data-x="1">登録</button></div>`, el => {
     let pid = null, kind = 'bo';
@@ -315,6 +330,8 @@ function openManualBo() {
     };
     ['#mb-code', '#mb-name'].forEach(s => $(s, el).oninput = () => { pid = null; });
     $$('.seg2 button', el).forEach(b => b.onclick = () => { kind = b.dataset.k; $$('.seg2 button', el).forEach(x => x.classList.toggle('on', x === b)); $('#mb-eta-f', el).style.display = kind === 'bo' ? '' : 'none'; });
+    $('#mb-eta-clr', el).onclick = () => { const d = $('#mb-eta', el); d.value = ''; d.disabled = false; $('#mb-eta-tbd', el).checked = false; };
+    $('#mb-eta-tbd', el).onchange = e => { const d = $('#mb-eta', el); d.disabled = e.target.checked; if (e.target.checked) d.value = ''; };
     $('[data-x="0"]', el).onclick = closeModal;
     $('[data-x="1"]', el).onclick = async () => {
       const supplier = supSel.value === OTHER ? sup2.value.trim() : supSel.value;
@@ -324,7 +341,7 @@ function openManualBo() {
       if (!(qty > 0)) { toast('数量を入力してください'); return; }
       const now = new Date().toISOString();
       const o = { manual: true, no: '手書きFAX', date: $('#mb-date', el).value || today(), createdAt: now, supplier, dept: S.supMap.get(supplier)?.dept || S.dept, staff: '',
-        items: [{ pid, code: $('#mb-code', el).value.trim(), name, qty, unit: $('#mb-unit', el).value.trim() || '個', note: $('#mb-note', el).value.trim(), recv: kind, recvAt: now, boQty: qty, eta: kind === 'bo' ? ($('#mb-eta', el).value || null) : null }] };
+        items: [{ pid, code: $('#mb-code', el).value.trim(), name, qty, unit: $('#mb-unit', el).value.trim() || '個', note: $('#mb-note', el).value.trim(), recv: kind, recvAt: now, boQty: qty, eta: kind === 'bo' ? ($('#mb-eta-tbd', el).checked ? ETA_TBD : ($('#mb-eta', el).value || null)) : null }] };
       o.id = await put('orders', o); S.orders.unshift(o);
       closeModal(); renderBackorder(); renderBoCount();
       toast(`「${name}」を${kind === 'bo' ? '注残あり' : '要再発注'}に登録しました`);
