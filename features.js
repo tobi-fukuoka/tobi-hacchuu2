@@ -189,14 +189,14 @@ function openRecvCheck(o) {
   modal(`<h3>入荷チェック　${esc(o.supplier)}　${esc(o.no)}</h3>
     <div style="font-size:14px">${esc(o.date)} 発注・${o.items.length}品目　<span class="badge b-lot">${esc(policyText(o.supplier))}</span></div>
     <div style="margin:10px 0;font-size:14px;color:#5c6470">欠品した商品だけ「欠品・注残あり」か「欠品・注残なし」を押してください。それ以外の商品は、保存すると「入荷」になります。</div>
-    <div style="max-height:55vh;overflow:auto"><table class="t" id="rc-t"></table></div>
+    <table class="t" id="rc-t"></table>
     <div class="acts"><button data-x="0">キャンセル</button><button class="primary" data-x="1">保存</button></div>`, el => {
     const work = o.items.map(l => ({ recv: l.recv === 'ok' ? '' : (l.recv || ''), boQty: l.boQty || null }));
-    const rowsHTML2 = () => o.items.map((l, i) => { const w = work[i]; return `<tr><td>${esc(l.code)}</td><td>${esc(l.name)}${l.note ? `<br><span class="badge b-warn">${esc(l.note)}</span>` : ''}</td><td class="num">${l.qty}${esc(l.unit || '')}</td>
+    const rowHTML = i => { const l = o.items[i]; const w = work[i]; return `<td>${esc(l.code)}</td><td>${esc(l.name)}${l.note ? `<br><span class="badge b-warn">${esc(l.note)}</span>` : ''}</td><td class="num">${l.qty}${esc(l.unit || '')}</td>
       <td style="white-space:nowrap">${btn(i, 'bo', '欠品・注残あり', w.recv)} ${btn(i, 'ng', '欠品・注残なし', w.recv)}
-      ${w.recv === 'bo' || w.recv === 'ng' ? `<div style="margin-top:4px;font-size:13px">欠品数 <input type="number" inputmode="numeric" min="1" max="${l.qty}" data-bq="${i}" value="${w.boQty || l.qty}" style="width:64px;padding:4px"></div>` : ''}</td></tr>`; }).join('');
-    $('#rc-t', el).innerHTML = rowsHTML2();
-    $('#rc-t', el).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; const w = work[+b.dataset.i]; w.recv = w.recv === b.dataset.v ? '' : b.dataset.v; $('#rc-t', el).innerHTML = rowsHTML2(); };
+      ${w.recv === 'bo' || w.recv === 'ng' ? `<div style="margin-top:4px;font-size:13px">欠品数 <input type="number" inputmode="numeric" min="1" max="${l.qty}" data-bq="${i}" value="${w.boQty || l.qty}" style="width:64px;padding:4px"></div>` : ''}</td>`; };
+    $('#rc-t', el).innerHTML = o.items.map((l, i) => `<tr data-r="${i}">${rowHTML(i)}</tr>`).join('');
+    $('#rc-t', el).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; const i = +b.dataset.i; const w = work[i]; w.recv = w.recv === b.dataset.v ? '' : b.dataset.v; const tr = b.closest('tr'); tr.innerHTML = rowHTML(i); };
     $('#rc-t', el).onchange = e => { const i = e.target.dataset.bq; if (i != null) work[+i].boQty = Math.max(1, Math.min(o.items[+i].qty, toNum(e.target.value) || o.items[+i].qty)); };
     $('[data-x="0"]', el).onclick = closeModal;
     $('[data-x="1"]', el).onclick = async () => {
@@ -228,21 +228,22 @@ function renderBackorder() {
   sel.innerHTML = '<option value="">全仕入先</option>' + sups.map(s => `<option ${s === cur ? 'selected' : ''}>${esc(s)}</option>`).join('');
   const list = all.filter(x => !cur || x.o.supplier === cur);
   const wait = list.filter(x => x.l.recv === 'bo'), need = list.filter(x => x.l.recv === 'ng');
-  const row = (x, kind) => `<tr data-o="${x.o.id}" data-i="${x.i}"><td>${esc(x.o.supplier)}<br><small class="chk">${esc(x.o.no)}・${esc(x.o.date)}</small></td>
+  const row = (x, kind) => `<tr data-o="${x.o.id}" data-i="${x.i}"><td>${esc(x.o.supplier)}<br><small class="chk">${x.o.manual ? '<span class="badge b-fax">手書きFAX</span>' : esc(x.o.no)}・${esc(x.o.date)}</small></td>
     <td>${esc(x.l.code)}</td><td>${esc(x.l.name)}${x.l.note ? `<br><span class="badge b-warn">${esc(x.l.note)}</span>` : ''}</td><td class="num">${x.l.boQty || x.l.qty}${esc(x.l.unit || '')}</td>
     <td style="white-space:nowrap;text-align:right">${kind === 'bo'
       ? '<button class="small" data-a="arrived">入荷した</button> <button class="small" data-a="toNg">キャンセルになった</button>'
-      : '<button class="small primary" data-a="reorder">発注中に入れる</button> <button class="small" data-a="unneeded">不要</button>'}</td></tr>`;
+      : '<button class="small primary" data-a="reorder">発注中に入れる</button> <button class="small" data-a="unneeded">不要</button>'}${x.o.manual ? '<br><button class="small" data-a="mdel" style="margin-top:4px">登録を削除</button>' : ''}</td></tr>`;
   $('#bolist').innerHTML = `
     <div class="card"><h3>注残あり（メーカーが残してくれている・入荷待ち）　${wait.length}件</h3>
       ${wait.length ? `<table class="t">${wait.map(x => row(x, 'bo')).join('')}</table>` : '<div class="chk">ありません</div>'}</div>
     <div class="card"><h3>要再発注（注残が残らなかった）　${need.length}件</h3>
       ${need.length ? `<table class="t">${need.map(x => row(x, 'ng')).join('')}</table>` : '<div class="chk">ありません</div>'}</div>
-    <div class="chk" style="margin:0 14px 14px">入荷チェックは「履歴」タブの各発注の「入荷チェック」から行います。</div>`;
+    <div class="chk" style="margin:0 14px 14px">入荷チェックは「履歴」タブの各発注の「入荷チェック」から行います。アプリを使わず手書きFAXで注文した分は、上の「＋手書きFAXの注残を登録」から追加できます。</div>`;
 }
 async function onBoAction(btn) {
   const tr = btn.closest('tr'); const o = S.orders.find(x => x.id === +tr.dataset.o); const l = o.items[+tr.dataset.i];
   const a = btn.dataset.a; const now = new Date().toISOString();
+  if (a === 'mdel') { if (!(await confirmBox(`手書きFAXで登録した「${l.name}」を削除しますか？\n（間違えて登録したとき用です）`, '削除'))) return; await del('orders', o.id); S.orders = S.orders.filter(x => x !== o); renderBackorder(); renderBoCount(); return; }
   if (a === 'arrived') { l.boDone = 'arrived'; l.boDoneAt = now; }
   if (a === 'toNg') { l.recv = 'ng'; }
   if (a === 'unneeded') { if (!(await confirmBox(`「${l.name}」を再発注しないで一覧から消しますか？`, '消す'))) return; l.boDone = 'unneeded'; l.boDoneAt = now; }
@@ -255,6 +256,67 @@ async function onBoAction(btn) {
     toast(`${p.supplier} の発注中に追加しました（${l.boQty || l.qty}${l.unit || ''}）`);
   }
   await put('orders', o); renderBackorder(); renderBoCount();
+}
+
+/* ================= 手書きFAXの注残を手入力 ================= */
+function openManualBo() {
+  const OTHER = '__other__';
+  const supOpts = S.suppliers.filter(s => s.active !== false).map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('');
+  const cur = $('#bo-sup').value;
+  modal(`<h3>手書きFAXの注残を登録</h3>
+    <div class="field"><label>仕入先</label><select id="mb-sup"><option value="">選んでください</option>${supOpts}<option value="${OTHER}">その他（手入力）</option></select>
+      <input id="mb-sup2" placeholder="仕入先名を入力" style="display:none;margin-top:6px"></div>
+    <div class="field"><label>商品をマスタから探す（品番・JAN・商品名）</label><input id="mb-q" placeholder="例：AAG70 / 4901… / 名前の一部" autocomplete="off"><div class="mbo-res" id="mb-res" style="display:none"></div></div>
+    <div class="field"><label>品番</label><input id="mb-code"></div>
+    <div class="field"><label>商品名 <span class="err">*</span></label><input id="mb-name"></div>
+    <div class="inrow"><div class="field" style="flex:1"><label>数量 <span class="err">*</span></label><input id="mb-qty" type="number" inputmode="numeric" min="1" value="1"></div>
+      <div class="field" style="width:90px"><label>単位</label><input id="mb-unit" value="個"></div>
+      <div class="field" style="flex:1"><label>発注日</label><input id="mb-date" type="date" value="${today()}"></div></div>
+    <div class="field"><label>区分</label><div class="seg2"><button data-k="bo" class="on">注残あり（入荷待ち）</button><button data-k="ng">要再発注</button></div></div>
+    <div class="field"><label>備考（客注・お客様名・入荷予定など）</label><input id="mb-note"></div>
+    <div class="acts"><button data-x="0">キャンセル</button><button class="primary" data-x="1">登録</button></div>`, el => {
+    let pid = null, kind = 'bo';
+    const supSel = $('#mb-sup', el), sup2 = $('#mb-sup2', el), q = $('#mb-q', el), res = $('#mb-res', el);
+    if (cur && S.supMap.has(cur)) supSel.value = cur;
+    supSel.onchange = () => { sup2.style.display = supSel.value === OTHER ? '' : 'none'; if (supSel.value === OTHER) sup2.focus(); doSearch(); };
+    let found = [];
+    const doSearch = () => {
+      const t = q.value.trim(); if (!t) { res.style.display = 'none'; return; }
+      const sn = supSel.value && supSel.value !== OTHER ? supSel.value : null;
+      const j = normJan(t);
+      let pool = sn ? (S.bySup.get(sn) || []) : S.products;
+      found = (j && S.byJan.get(j)) ? [...S.byJan.get(j)] : searchProducts(pool, t);
+      if (sn) found = found.filter(p => p.supplier === sn);
+      found = found.slice(0, 30);
+      res.style.display = '';
+      res.innerHTML = found.length ? found.map((p, i) => `<button data-pi="${i}"><b>${esc(p.code || '')}</b>　${esc(p.name)}<br><small class="chk">${esc(p.supplier)}${p.maker && p.maker !== p.supplier ? '・' + esc(p.maker) : ''}${p.jan ? '・' + esc(p.jan) : ''}</small></button>`).join('')
+        : '<div class="chk" style="padding:8px 10px">見つかりません。下の品番・商品名に直接入力してください。</div>';
+    };
+    let tm; q.oninput = () => { clearTimeout(tm); tm = setTimeout(doSearch, 200); };
+    res.onclick = e => {
+      const b = e.target.closest('button[data-pi]'); if (!b) return; const p = found[+b.dataset.pi];
+      pid = p.id; $('#mb-code', el).value = p.code || ''; $('#mb-name', el).value = p.name; $('#mb-unit', el).value = p.unit || '個';
+      if (!supSel.value || supSel.value === OTHER) { if (S.supMap.has(p.supplier)) { supSel.value = p.supplier; sup2.style.display = 'none'; } }
+      res.style.display = 'none'; q.value = '';
+      toast('商品を入れました');
+    };
+    ['#mb-code', '#mb-name'].forEach(s => $(s, el).oninput = () => { pid = null; });
+    $$('.seg2 button', el).forEach(b => b.onclick = () => { kind = b.dataset.k; $$('.seg2 button', el).forEach(x => x.classList.toggle('on', x === b)); });
+    $('[data-x="0"]', el).onclick = closeModal;
+    $('[data-x="1"]', el).onclick = async () => {
+      const supplier = supSel.value === OTHER ? sup2.value.trim() : supSel.value;
+      const name = $('#mb-name', el).value.trim(); const qty = Math.floor(toNum($('#mb-qty', el).value));
+      if (!supplier) { toast('仕入先を選んでください'); return; }
+      if (!name) { toast('商品名を入力してください'); return; }
+      if (!(qty > 0)) { toast('数量を入力してください'); return; }
+      const now = new Date().toISOString();
+      const o = { manual: true, no: '手書きFAX', date: $('#mb-date', el).value || today(), createdAt: now, supplier, dept: S.supMap.get(supplier)?.dept || S.dept, staff: '',
+        items: [{ pid, code: $('#mb-code', el).value.trim(), name, qty, unit: $('#mb-unit', el).value.trim() || '個', note: $('#mb-note', el).value.trim(), recv: kind, recvAt: now, boQty: qty }] };
+      o.id = await put('orders', o); S.orders.unshift(o);
+      closeModal(); renderBackorder(); renderBoCount();
+      toast(`「${name}」を${kind === 'bo' ? '注残あり' : '要再発注'}に登録しました`);
+    };
+  });
 }
 
 /* ================= アプリの更新確認 ================= */
@@ -292,4 +354,13 @@ async function checkUpdateManual() {
   } catch (e) { el.textContent = 'インターネットにつながっていないため確認できません。'; }
 }
 
+
+/* iPad: キーボードを閉じた後などに画面がずれて、タップ位置が合わなくなるのを防ぐ */
+(function fixViewportShift() {
+  const reset = () => { if (window.scrollY || window.scrollX || document.documentElement.scrollTop || document.body.scrollTop) { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } };
+  document.addEventListener('focusout', () => setTimeout(reset, 60));
+  window.addEventListener('scroll', () => { if (!document.activeElement || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) reset(); }, { passive: true });
+  if (window.visualViewport) visualViewport.addEventListener('resize', () => setTimeout(reset, 60));
+  window.addEventListener('orientationchange', () => setTimeout(reset, 300));
+})();
 boot().then(() => setTimeout(checkUpdateQuiet, 2500)).catch(e => { console.error(e); $('#loading-msg').innerHTML = `<span class="err">起動できませんでした：${esc(e.message || e)}</span>`; });

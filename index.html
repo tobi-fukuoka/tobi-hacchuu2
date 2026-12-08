@@ -13,7 +13,7 @@
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--line:#dcdfe4;--text:#1d2129;--sub:#5c6470;--muted:#8a919c;--accent:#1f5fbf;--accent-bg:#e7f0fc;--ok:#1d7a3e;--ok-bg:#e4f4e9;--warn:#9a5b00;--warn-bg:#fff3dc;--danger:#b42318;--danger-bg:#fdecea;--head:#1f3a5f}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;font-size:15px}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;font-size:15px}
 button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 14px;color:var(--text);cursor:pointer}
 button:active{transform:scale(.98)}
 button.primary{background:var(--head);color:#fff;border-color:var(--head)}
@@ -67,6 +67,9 @@ main{flex:1;overflow:hidden;position:relative}
 .b-sup{background:#eef0f3;color:var(--sub)}
 .b-ok{background:var(--ok-bg);color:var(--ok)}
 .inrow{display:flex;gap:6px;align-items:center}.inrow input{flex:1}
+.mbo-res{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:6px}.mbo-res button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:#fff;padding:8px 10px;font-size:14px}.mbo-res button:last-child{border-bottom:0}
+.seg2{display:flex;gap:6px}.seg2 button{flex:1}.seg2 button.on{background:var(--accent);color:#fff;border-color:transparent}
+.b-fax{background:#efe7ff;color:#5b3aa8}
 .chip .due{display:block;font-size:11px;font-weight:600;margin-top:1px}
 .due-over{color:#fff;background:var(--danger);border-radius:4px;padding:0 4px}.due-today{color:#fff;background:#d9480f;border-radius:4px;padding:0 4px}.due-soon{color:var(--warn)}.due-later{color:var(--sub)}
 .due-t-over,.due-t-today{color:var(--danger)}.due-t-soon{color:var(--warn)}
@@ -93,7 +96,7 @@ table.t th{color:var(--sub);font-weight:500;font-size:13px}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 .modal-bg{position:fixed;inset:0;background:rgba(15,20,30,.45);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
 .modal-bg.on{display:flex}
-.modal{background:#fff;border-radius:14px;width:min(640px,100%);max-height:90vh;overflow:auto;padding:18px}
+.modal{background:#fff;border-radius:14px;width:min(640px,100%);max-height:90vh;max-height:90dvh;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:18px}
 .modal h3{margin:0 0 12px}
 .modal .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1d2129;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:90;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
@@ -131,7 +134,7 @@ table.sh tr.tot td{font-weight:600;height:7mm}
 .sh-page{position:absolute;bottom:5mm;right:10mm;font-size:8pt;color:#444}
 @media print{
   @page{size:A4;margin:0}
-  html,body{background:#fff;height:auto}
+  html,body{background:#fff;height:auto;overflow:visible}
   body>*{display:none!important}
   #printview{display:block!important;position:static;background:#fff}
   #printview .pbar{display:none!important}
@@ -199,7 +202,7 @@ html.standalone #printview .pbar{padding-top:calc(max(env(safe-area-inset-top), 
     </section>
     <!-- 注残 -->
     <section class="page" id="p-backorder">
-      <div class="toolbar"><select id="bo-sup"><option value="">全仕入先</option></select></div>
+      <div class="toolbar"><select id="bo-sup"><option value="">全仕入先</option></select><button class="primary" id="bo-add" style="white-space:nowrap">＋手書きFAXの注残を登録</button></div>
       <div class="scroll" id="bolist"></div>
     </section>
     <!-- 商品マスタ -->

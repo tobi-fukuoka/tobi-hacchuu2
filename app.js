@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.9.0';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -682,12 +682,13 @@ function afterProductChange() {
 function renderHistory() {
   const hs = $('#h-sup'), hst = $('#h-staff');
   const curS = hs.value, curT = hst.value;
-  const sups = [...new Set(S.orders.map(o => o.supplier))];
-  const stf = [...new Set(S.orders.map(o => o.staff))];
+  const hOrders = S.orders.filter(o => !o.manual);
+  const sups = [...new Set(hOrders.map(o => o.supplier))];
+  const stf = [...new Set(hOrders.map(o => o.staff))];
   hs.innerHTML = '<option value="">全仕入先</option>' + sups.map(s => `<option ${s === curS ? 'selected' : ''}>${esc(s)}</option>`).join('');
   hst.innerHTML = '<option value="">全担当者</option>' + stf.map(s => `<option ${s === curT ? 'selected' : ''}>${esc(s)}</option>`).join('');
   const m = $('#h-month').value;
-  const list = S.orders.filter(o => (!curS || o.supplier === curS) && (!curT || o.staff === curT) && (!m || o.date.startsWith(m)));
+  const list = hOrders.filter(o => (!curS || o.supplier === curS) && (!curT || o.staff === curT) && (!m || o.date.startsWith(m)));
   $('#h-cnt').textContent = `${list.length}件`;
   $('#hlist').innerHTML = list.length ? `<table class="t"><tr><th>発注番号</th><th>発注日</th><th>仕入先</th><th>担当</th><th class="num">品目</th><th class="num">上代計</th><th>入荷</th><th></th></tr>` +
     list.map(o => `<tr data-id="${o.id}"><td>${esc(o.no)}</td><td>${esc(o.date)}</td><td>${esc(o.supplier)}</td><td>${esc(o.staff)}</td><td class="num">${o.items.length}</td><td class="num">¥${yen(o.totalJodai)}</td><td>${recvBadge(o)}</td>
@@ -853,7 +854,7 @@ function renderSettings() {
     <div style="margin-top:8px"><button id="s-upd">最新版を確認する</button> <span class="chk" id="s-upd-msg"></span></div></div>
   <div class="card"><h3>初期化</h3><button class="danger" id="s-reset">すべてのデータを消して最初からやり直す</button>
     <div class="chk" style="margin-top:6px">アプリ ${APP_VERSION}</div></div>`;
-  Promise.all([kvGet('masterVersion', ''), kvGet('lastBackup', null)]).then(([v, lb]) => { $('#s-info').textContent = `前回のバックアップ：${lb ? lb.slice(0, 10) : 'まだありません'}　／　商品 ${S.products.length.toLocaleString()}件・発注履歴 ${S.orders.length}件・初期マスタ ${v}`; });
+  Promise.all([kvGet('masterVersion', ''), kvGet('lastBackup', null)]).then(([v, lb]) => { $('#s-info').textContent = `前回のバックアップ：${lb ? lb.slice(0, 10) : 'まだありません'}　／　商品 ${S.products.length.toLocaleString()}件・発注履歴 ${S.orders.filter(o => !o.manual).length}件・初期マスタ ${v}`; });
 }
 function openSupplierForm(s) {
   const isNew = !s;
@@ -1024,6 +1025,7 @@ function bindUI() {
   $('#m-bulk').onclick = openBulkEdit;
   $('#btn-duelist').onclick = openDueList;
   $('#bo-sup').onchange = renderBackorder;
+  $('#bo-add').onclick = () => openManualBo();
   $('#bolist').onclick = e => { const b = e.target.closest('button[data-a]'); if (b) onBoAction(b); };
   $('#m-import').onclick = () => $('#m-file').click();
   $('#m-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCSV(f); };
