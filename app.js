@@ -1,6 +1,6 @@
 /* 東美発注 v1 — iPadオフライン発注アプリ */
 'use strict';
-const APP_VERSION = '1.9.3';
+const APP_VERSION = '1.9.4';
 const DB_NAME = 'tobi-hacchu2';
 const DEPTS = ['画材', '額縁・木枠・キャンバス・金具'];
 const ROWS_PER_SHEET = 30;
@@ -590,6 +590,7 @@ function handleScan(raw, fromCamera) {
     $$('#scanchoice button[data-cid]').forEach(b => b.onclick = () => { $('#scanchoice').innerHTML = ''; scanCtl && (scanCtl.pause = false); if (+b.dataset.cid) addFromScan(S.byId.get(+b.dataset.cid), true); });
     return;
   }
+  if (fromCamera && !uniq.length && $('#scanchoice')) { openScanRegister(jan); return; }
   if (fromCamera) stopScanner();
   if (uniq.length > 1) {
     modal(`<h3>同じJANの商品が${uniq.length}件あります</h3><div>発注する商品を選んでください（JAN ${esc(jan)}）</div>
@@ -602,6 +603,40 @@ function handleScan(raw, fromCamera) {
     openProductForm({ jan, supplier: S.supplier }, true);
     toast('登録されていないJANです。新しい商品として登録できます', 3000);
   }
+}
+/* 読取画面の中で、マスタにない商品を登録（登録だけして読取を続ける） */
+function openScanRegister(jan) {
+  scanCtl && (scanCtl.pause = true);
+  if (navigator.vibrate) navigator.vibrate([60, 60, 60]);
+  const box = $('#scanchoice'); const video = $('#scanv');
+  const p = productDefaults({ jan });
+  video && (video.style.display = 'none');
+  $('#scanmsg').innerHTML = `<b class="err">マスタにないJANです（${esc(jan)}）</b>`;
+  box.innerHTML = `<div class="card scanreg" style="margin:8px 0"><b>新しい商品として登録</b>
+    <div style="font-size:13px;color:#5c6470;margin:2px 0 8px">登録だけして、発注中には入れません。登録後はそのまま読取を続けられます。</div>
+    ${productFieldsHTML(p)}<div id="pf-err" class="err"></div>
+    <div class="acts" style="margin-top:8px"><button id="sr-cancel">登録しない</button><button class="primary" id="sr-save">登録して読取を続ける</button></div></div>`;
+  const done = msg => { box.innerHTML = ''; video && (video.style.display = ''); $('#scanmsg').textContent = msg; if (scanCtl) { scanCtl.pause = false; } };
+  $('#sr-cancel', box).onclick = () => done('登録しませんでした。次の商品を読んでください');
+  $('#pf-name', box).focus();
+  $('#sr-save', box).onclick = async () => {
+    const np = readProductFields(box, p); if (!np) return;
+    if (np.jan && (S.byJan.get(np.jan) || []).length) {
+      const others = S.byJan.get(np.jan);
+      if (!(await confirmInline(box, `同じJANの商品がすでにあります：${others.map(o => `${o.supplier}｜${o.name}`).join('、')}。このまま登録しますか？`))) return;
+    }
+    const saved = await saveProduct(np);
+    afterProductChange();
+    done(`登録しました：${saved.supplier}｜${saved.name}。次の商品を読んでください`);
+  };
+}
+function confirmInline(box, text) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'err'; d.style.marginTop = '8px';
+    d.innerHTML = `${esc(text)} <button class="small primary">登録する</button> <button class="small">やめる</button>`;
+    box.querySelector('.scanreg').appendChild(d);
+    const [y, n] = d.querySelectorAll('button'); y.onclick = () => { d.remove(); res(true); }; n.onclick = () => { d.remove(); res(false); };
+  });
 }
 function addFromScan(p, fromCamera) {
   const it = cartOf(p.supplier).get(p.id);
@@ -627,11 +662,11 @@ function jumpTo(p) {
 function supplierOptions(sel) {
   return S.suppliers.map(s => `<option ${s.name === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
 }
-function openProductForm(p, fromOrder) {
-  const isNew = p.id == null;
-  p = { dept: '', supplier: S.supplier, maker: '', jan: '', code: '', name: '', unit: '個', lot: null, jodai: null, gedai: null, rate: null, status: '', check: '', manual: true, handled: true, ...p };
-  modal(`<h3>${isNew ? '商品を登録' : '商品を編集'}</h3>
-    <div class="grid2">
+function productDefaults(p) {
+  return { dept: '', supplier: S.supplier, maker: '', jan: '', code: '', name: '', unit: '個', lot: null, jodai: null, gedai: null, rate: null, status: '', check: '', manual: true, handled: true, ...p };
+}
+function productFieldsHTML(p) {
+  return `<div class="grid2">
       <div class="field"><label>仕入先</label><select id="pf-sup">${supplierOptions(p.supplier)}</select></div>
       <div class="field"><label>メーカー・ブランド</label><input id="pf-maker" value="${esc(p.maker)}"></div>
       <div class="field"><label>JAN</label><input id="pf-jan" inputmode="numeric" value="${esc(p.jan)}"></div>
@@ -643,7 +678,25 @@ function openProductForm(p, fromOrder) {
       <div class="field"><label>この商品の掛率（空欄＝仕入先の掛率）</label><input id="pf-rate" inputmode="decimal" value="${p.rate ?? ''}" placeholder="${esc(String(rateOf({ ...p, rate: null }) ?? '未設定'))}"></div>
       <div class="field" style="grid-column:1/-1"><label>状態・メモ</label><input id="pf-status" value="${esc(p.status)}"></div>
       <label class="chk" style="grid-column:1/-1;font-size:14px"><input type="checkbox" id="pf-handled" ${p.handled ? 'checked' : ''}> 取扱中（店で扱っている商品。発注画面で上に表示されます）</label>
-    </div>
+    </div>`;
+}
+function readProductFields(el, p) {
+  const np = { ...p };
+  np.supplier = $('#pf-sup', el).value; np.maker = $('#pf-maker', el).value.trim();
+  np.jan = normJan($('#pf-jan', el).value) || ''; np.code = $('#pf-code', el).value.trim(); np.name = $('#pf-name', el).value.trim();
+  np.jodai = toNum($('#pf-jodai', el).value); np.unit = $('#pf-unit', el).value.trim() || '個';
+  const lot = toNum($('#pf-lot', el).value); np.lot = lot > 1 ? Math.round(lot) : null;
+  const r = toNum($('#pf-rate', el).value); np.rate = r != null && r > 0 && r < 1.5 ? r : null;
+  np.status = $('#pf-status', el).value.trim(); np.handled = $('#pf-handled', el).checked;
+  np.dept = S.supMap.get(np.supplier)?.dept || np.dept || S.dept;
+  if (!np.name) { $('#pf-err', el).textContent = '商品名を入れてください'; $('#pf-name', el).focus(); return null; }
+  return np;
+}
+function openProductForm(p, fromOrder) {
+  const isNew = p.id == null;
+  p = productDefaults(p);
+  modal(`<h3>${isNew ? '商品を登録' : '商品を編集'}</h3>
+    ${productFieldsHTML(p)}
     ${p.check ? `<div class="err" style="margin-top:8px">要確認：${esc(p.check)} <button class="small" id="pf-clearcheck">確認済みにする</button></div>` : ''}
     <div id="pf-err" class="err"></div>
     <div class="acts">${!isNew ? '<button class="danger" id="pf-del">削除</button><span class="spacer"></span>' : ''}<button id="pf-cancel">キャンセル</button><button class="primary" id="pf-save">保存</button></div>`, el => {
@@ -654,15 +707,7 @@ function openProductForm(p, fromOrder) {
       await deleteProduct(S.byId.get(p.id)); toast('削除しました'); afterProductChange();
     };
     $('#pf-save', el).onclick = async () => {
-      const np = { ...p };
-      np.supplier = $('#pf-sup', el).value; np.maker = $('#pf-maker', el).value.trim();
-      np.jan = normJan($('#pf-jan', el).value) || ''; np.code = $('#pf-code', el).value.trim(); np.name = $('#pf-name', el).value.trim();
-      np.jodai = toNum($('#pf-jodai', el).value); np.unit = $('#pf-unit', el).value.trim() || '個';
-      const lot = toNum($('#pf-lot', el).value); np.lot = lot > 1 ? Math.round(lot) : null;
-      const r = toNum($('#pf-rate', el).value); np.rate = r != null && r > 0 && r < 1.5 ? r : null;
-      np.status = $('#pf-status', el).value.trim(); np.handled = $('#pf-handled', el).checked;
-      np.dept = S.supMap.get(np.supplier)?.dept || np.dept || S.dept;
-      if (!np.name) { $('#pf-err', el).textContent = '商品名を入れてください'; return; }
+      const np = readProductFields(el, p); if (!np) return;
       if (np.jan && (S.byJan.get(np.jan) || []).some(x => x.id !== np.id)) {
         const others = S.byJan.get(np.jan).filter(x => x.id !== np.id);
         if (!(await confirmBox(`同じJANの商品がすでにあります：\n${others.map(o => `${o.supplier}｜${o.name}`).join('\n')}\n\nこのまま保存しますか？`, '保存する'))) return;
